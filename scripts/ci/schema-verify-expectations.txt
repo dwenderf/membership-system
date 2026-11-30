@@ -24,3 +24,5 @@ service_role_only_function public.get_auth_audit_logs(uuid, integer, integer, ti
 service_role_only_function public.get_oauth_email_mismatches()
 service_role_only_function public.get_pending_xero_invoices_with_lock(integer)
 service_role_only_function public.get_pending_xero_payments_with_lock(integer)
+service_role_only_function public.reserve_registration_spot(uuid, uuid, uuid, integer, integer, text, integer)
+service_role_only_function public.commit_registration_spot(uuid, uuid, uuid, integer)

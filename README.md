@@ -2111,7 +2111,7 @@ The application uses Vercel Cron jobs for background processing. **Vercel Pro pl
 2. You should see 6 active cron jobs, matching `vercel.json`:
    - `xero-sync` - Every 5 minutes (Xero invoice/payment sync)
    - `email-sync` - Every minute (staged email processing, limit 100 per batch; transient failures stay `pending` and retry on the next run)
-   - `daily-housekeeping` - Daily at 2 AM (expire abandoned registrations, abandon stale Xero carts, prune email logs past 90-day retention)
+   - `daily-housekeeping` - Daily at 2 AM (expire abandoned registrations, release stale `processing` registration holds whose Stripe PaymentIntent is dead, abandon stale Xero carts, prune email logs past 90-day retention)
    - `sync-xero-accounts` - Daily at 2:03 AM (refresh Xero chart of accounts)
    - `payment-plans` - Daily at 2:06 AM (process scheduled payment plan charges)
    - `membership-reminders` - Daily at 2:09 AM (email members whose membership expires in exactly 30, 14, 7, or 1 days)

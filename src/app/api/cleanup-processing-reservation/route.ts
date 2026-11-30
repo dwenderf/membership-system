@@ -19,15 +19,22 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Registration ID required' }, { status: 400 })
     }
 
-    // Delete awaiting_payment records for this user/registration using admin client to bypass RLS
+    // Delete awaiting_payment records for this user/registration using admin client to bypass RLS.
+    // With onlyIfExpired=1 (the browser's countdown timer) the hold is released only if the server
+    // agrees it has lapsed: /api/commit-registration-spot extends it to 15 minutes when the user
+    // submits payment, and a stale client timer must not delete a reservation mid-payment.
+    const onlyIfExpired = searchParams.get('onlyIfExpired') === '1'
     const adminSupabase = createAdminClient()
-    const { data: deletedRecords, error: deleteError } = await adminSupabase
+    let deleteQuery = adminSupabase
       .from('user_registrations')
       .delete()
       .eq('user_id', user.id)
       .eq('registration_id', registrationId)
       .eq('payment_status', 'awaiting_payment')
-      .select()
+    if (onlyIfExpired) {
+      deleteQuery = deleteQuery.or(`reservation_expires_at.is.null,reservation_expires_at.lte.${new Date().toISOString()}`)
+    }
+    const { data: deletedRecords, error: deleteError } = await deleteQuery.select()
       
     logger.logSystem('cleanup-processing-reservation-deleted', `Deleted ${deletedRecords?.length || 0} awaiting_payment records`, { userId: user.id, registrationId, deletedCount: deletedRecords?.length || 0 }, 'debug')
 

@@ -157,9 +157,9 @@ export default function RegistrationPurchase({
   }, [])
 
   // Cleanup function to remove processing reservation
-  const cleanupProcessingReservation = async () => {
+  const cleanupProcessingReservation = async (onlyIfExpired = false) => {
     try {
-      await fetch(`/api/cleanup-processing-reservation?registrationId=${registration.id}`, {
+      await fetch(`/api/cleanup-processing-reservation?registrationId=${registration.id}${onlyIfExpired ? '&onlyIfExpired=1' : ''}`, {
         method: 'DELETE',
       })
     } catch (error) {
@@ -221,7 +221,7 @@ export default function RegistrationPurchase({
       }
     }
 
-    await cleanupProcessingReservation()
+    await cleanupProcessingReservation(true) // server only releases it if the hold really lapsed
     setShowPaymentForm(false)
     setShowSetupIntentForm(false)
     setShowConfirmationScreen(false)
@@ -1777,6 +1777,8 @@ export default function RegistrationPurchase({
                 registrationName={registration.name}
                 categoryName={selectedCategory ? getCategoryDisplayName(selectedCategory) : ''}
                 seasonName={registration.season?.name}
+                registrationId={registration.id}
+                categoryId={selectedCategoryId || undefined}
                 reservationExpiresAt={reservationExpiresAt || undefined}
                 onTimerExpired={handleTimerExpired}
                 onSuccess={handleSavedPaymentSuccess}

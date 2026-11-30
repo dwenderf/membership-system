@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { commitRegistrationSpot } from '@/lib/commit-registration-spot-client'
 import { useStripe } from '@stripe/react-stripe-js'
 import { formatPaymentMethodDescription, extractPaymentMethodInfo, type PaymentMethodInfo } from '@/lib/payment-method-utils'
 import { logger } from '@/lib/logging/logger'
@@ -30,6 +31,10 @@ interface SavedPaymentConfirmationProps {
   discountAmount?: number
   discountCode?: string
   
+  // Registration being paid for (lets the spot be locked in before the payment is submitted)
+  registrationId?: string
+  categoryId?: string
+
   // Reservation timer (for registrations)
   reservationExpiresAt?: string
   onTimerExpired?: () => void
@@ -51,6 +56,8 @@ export default function SavedPaymentConfirmation({
   originalAmount,
   discountAmount,
   discountCode,
+  registrationId,
+  categoryId,
   reservationExpiresAt,
   onTimerExpired
 }: SavedPaymentConfirmationProps) {
@@ -59,14 +66,16 @@ export default function SavedPaymentConfirmation({
   const [loading, setLoading] = useState(true)
   const [isProcessing, setIsProcessing] = useState(false)
   const [timeLeft, setTimeLeft] = useState<number | null>(null)
+  const [committedExpiresAt, setCommittedExpiresAt] = useState<string | null>(null)
+  const activeExpiresAt = committedExpiresAt ?? reservationExpiresAt
 
   // Initialize and update countdown timer
   useEffect(() => {
-    if (!reservationExpiresAt) return
+    if (!activeExpiresAt) return
 
     const updateTimer = () => {
       const now = new Date()
-      const expires = new Date(reservationExpiresAt)
+      const expires = new Date(activeExpiresAt)
       const secondsLeft = Math.max(0, Math.floor((expires.getTime() - now.getTime()) / 1000))
       
       setTimeLeft(secondsLeft)
@@ -83,7 +92,7 @@ export default function SavedPaymentConfirmation({
     const timer = setInterval(updateTimer, 1000)
     
     return () => clearInterval(timer)
-  }, [reservationExpiresAt, onTimerExpired])
+  }, [activeExpiresAt, onTimerExpired])
 
   useEffect(() => {
     fetchPaymentMethodInfo()
@@ -115,6 +124,18 @@ export default function SavedPaymentConfirmation({
     setIsProcessing(true)
     
     try {
+      // For registrations, lock in the spot server-side before any money moves; if the hold
+      // lapsed and the category filled up, stop here instead of charging.
+      if (registrationId && categoryId) {
+        const commit = await commitRegistrationSpot(registrationId, categoryId)
+        if (!commit.ok) {
+          setIsProcessing(false)
+          onError(commit.message)
+          return
+        }
+        if (commit.expiresAt) setCommittedExpiresAt(commit.expiresAt)
+      }
+
       // Use Stripe's confirmPayment with the saved payment method
       const { error, paymentIntent } = await stripe.confirmPayment({
         clientSecret,

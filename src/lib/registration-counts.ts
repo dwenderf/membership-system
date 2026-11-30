@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/server'
 
 /**
  * Get current registration counts for multiple categories (includes valid reservations)
@@ -7,7 +7,9 @@ import { createClient } from '@/lib/supabase/server'
  * @returns Record mapping category ID to current registration count
  */
 export async function getCategoryRegistrationCounts(categoryIds: string[]): Promise<Record<string, number>> {
-  const supabase = await createClient()
+  // Admin client on purpose: RLS only lets a signed-in user see paid rows plus their own,
+  // so a user-scoped client cannot see other people's reservations and would undercount.
+  const supabase = createAdminClient()
   const counts: Record<string, number> = {}
   
   for (const categoryId of categoryIds) {
@@ -30,7 +32,9 @@ export async function getCategoryRegistrationCounts(categoryIds: string[]): Prom
  * @returns Number of current registrations (paid + processing + valid awaiting_payment)
  */
 export async function getSingleCategoryRegistrationCount(categoryId: string): Promise<number> {
-  const supabase = await createClient()
+  // Admin client on purpose: RLS only lets a signed-in user see paid rows plus their own,
+  // so a user-scoped client cannot see other people's reservations and would undercount.
+  const supabase = createAdminClient()
   
   const { count } = await supabase
     .from('user_registrations')

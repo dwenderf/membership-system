@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
             )
           `)
           .eq('registration_id', registration.id)
-          .neq('payment_status', 'refunded')
+          .eq('payment_status', 'paid')
 
         // Helper to resolve category name from joined record
         const resolveName = (regCat: { custom_name?: string | null; categories?: { name?: string } | { name?: string }[] | null } | null | undefined): string => {

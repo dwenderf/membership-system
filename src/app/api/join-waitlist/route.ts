@@ -222,7 +222,13 @@ export async function POST(request: NextRequest) {
 
     // Same capacity rule as checkout (paid + processing + unexpired holds, all users), so the page
     // and this gate agree. A paid-only count here dead-ends users on a category that is held.
-    const currentCount = await getSingleCategoryRegistrationCount(categoryId)
+    let currentCount: number
+    try {
+      currentCount = await getSingleCategoryRegistrationCount(categoryId, { throwOnError: true })
+    } catch (countError) {
+      logger.logPaymentProcessing('waitlist-capacity-check-failed', 'Error checking category capacity', { userId: user.id, registrationId, categoryId, error: countError instanceof Error ? countError.message : String(countError) }, 'error')
+      return NextResponse.json({ error: 'Failed to check category capacity' }, { status: 500 })
+    }
 
     // Verify category is actually at capacity (currentCount < max_capacity means space remains)
     if (currentCount < category.max_capacity) {

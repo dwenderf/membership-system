@@ -191,11 +191,8 @@ describe('membership requirement gate - route enforcement', () => {
     })
 
     it('does not block a free registration when the user has a season-covering membership', async () => {
-      const insert = jest.fn().mockReturnValue({
-        select: jest.fn().mockReturnValue({
-          single: jest.fn().mockResolvedValue({ data: null, error: { code: 'OTHER', message: 'boom' } })
-        })
-      })
+      // The free path now takes its spot through reserve_registration_spot; make that fail generically.
+      const rpc = jest.fn().mockResolvedValue({ data: null, error: { code: 'OTHER', message: 'boom' } })
 
       const supabaseFrom = jest.fn()
         .mockReturnValueOnce(buildRegistrationLookup()) // registrations select
@@ -214,20 +211,19 @@ describe('membership requirement gate - route enforcement', () => {
           })
         })
 
-      const adminFrom = jest.fn().mockReturnValue({ insert })
-      ;(createAdminClient as jest.Mock).mockReturnValue({ from: adminFrom })
+      ;(createAdminClient as jest.Mock).mockReturnValue({ from: jest.fn().mockReturnValue({ insert: jest.fn().mockResolvedValue({ error: null }) }), rpc })
 
       const response = await callFreeRegistration(supabaseFrom)
       const body = await response.json()
 
       // Distinguishable from the membership-rejection response: the gate let the
-      // user through to the actual insert attempt, which we made fail generically.
+      // user through to the actual reservation attempt, which we made fail generically.
       expect(response.status).toBe(500)
       expect(body.error).toBe('Failed to reserve spot')
-      expect(insert).toHaveBeenCalledWith(expect.objectContaining({
-        user_id: 'user-1',
-        registration_id: 'reg-1',
-        registration_category_id: 'cat-goalie'
+      expect(rpc).toHaveBeenCalledWith('reserve_registration_spot', expect.objectContaining({
+        p_user_id: 'user-1',
+        p_registration_id: 'reg-1',
+        p_category_id: 'cat-goalie'
       }))
     })
   })

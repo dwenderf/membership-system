@@ -4,6 +4,7 @@ import { getStripe } from '@/lib/stripe/server-client'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { getBaseUrl } from '@/lib/url-utils'
 import { xeroStagingManager, StagingPaymentData } from '@/lib/xero/staging'
+import { releaseStaleProcessingHolds } from '@/lib/registration-holds'
 import { logger } from '@/lib/logging/logger'
 import { getRegistrationAccountingCodes } from '@/lib/accounting-codes'
 import { paymentProcessor } from '@/lib/payment-completion-processor'
@@ -166,19 +167,46 @@ async function handleFreeRegistration({
         paymentStatus: 'paid'
       }
     )
+    // Take the spot through the same atomic capacity check as paid registrations (a free
+    // registration must not exceed capacity either), then mark that row paid.
+    const { data: freeReserve, error: freeReserveError } = await adminSupabase.rpc('reserve_registration_spot', {
+      p_user_id: user.id,
+      p_registration_id: registrationId,
+      p_category_id: categoryId,
+      p_registration_fee: selectedCategory.price || 0, // Original price before discount
+      p_amount_paid: 0,
+      p_presale_code: presaleCode || null,
+      p_hold_seconds: 5 * 60,
+    })
+    const freeReservation = freeReserve as { ok: boolean; reason?: string; reservation_id?: string } | null
+
+    if (freeReserveError || !freeReservation) {
+      capturePaymentError(freeReserveError || new Error('Empty reserve_registration_spot result'), paymentContext, 'error')
+      return NextResponse.json({ error: 'Failed to reserve spot' }, { status: 500 })
+    }
+    if (!freeReservation.ok) {
+      if (freeReservation.reason === 'full') {
+        return NextResponse.json({ error: 'This category is at capacity', shouldShowWaitlist: true }, { status: 400 })
+      }
+      if (freeReservation.reason === 'processing') {
+        return NextResponse.json({ error: 'You already have a payment in progress for this event. Please wait for it to complete.' }, { status: 409 })
+      }
+      if (freeReservation.reason === 'already_paid') {
+        return NextResponse.json({ error: 'You are already registered for this category' }, { status: 409 })
+      }
+      capturePaymentError(new Error(`Reservation refused: ${freeReservation.reason}`), paymentContext, 'error')
+      return NextResponse.json({ error: 'Failed to reserve spot' }, { status: 500 })
+    }
+
     const { data: reservationData, error: reservationError } = await adminSupabase
       .from('user_registrations')
-      .insert({
-        user_id: user.id,
-        registration_id: registrationId,
-        registration_category_id: categoryId,
+      .update({
         user_membership_id: activeMembership?.id || null,
         payment_status: 'paid',
-        registration_fee: selectedCategory.price || 0, // Original price before discount
-        amount_paid: 0, // Amount actually paid (0 for free registration)
+        reservation_expires_at: null,
         registered_at: new Date().toISOString(),
-        presale_code_used: presaleCode || null,
       })
+      .eq('id', freeReservation.reservation_id)
       .select('id')
       .single()
 
@@ -788,6 +816,15 @@ export async function POST(request: NextRequest) {
     try {
       // Use admin client to bypass RLS for cleanup operations
       const adminSupabase = createAdminClient()
+
+      // Free any spots held by abandoned 'processing' payments (e.g. a closed 3DS window)
+      // before checking this user's records or capacity. Only rows older than 30 minutes whose
+      // PaymentIntent is verifiably dead in Stripe are touched.
+      try {
+        await releaseStaleProcessingHolds(adminSupabase, { registrationId })
+      } catch (sweepError) {
+        logger.logPaymentProcessing('stale-hold-sweep-error', 'Stale processing hold sweep failed', { registrationId, error: sweepError instanceof Error ? sweepError.message : String(sweepError) }, 'warn')
+      }
       
       // First check what records exist
       const { data: existingRecords } = await adminSupabase
@@ -976,6 +1013,11 @@ export async function POST(request: NextRequest) {
           error: 'This category is at capacity',
           shouldShowWaitlist: true
         }, { status: 400 })
+      }
+      if (reservation.reason === 'processing') {
+        return NextResponse.json({
+          error: 'You already have a payment in progress for this event. Please wait for it to complete before trying again.'
+        }, { status: 409 })
       }
       if (reservation.reason === 'already_paid') {
         return NextResponse.json({ error: 'You are already registered for this event' }, { status: 400 })

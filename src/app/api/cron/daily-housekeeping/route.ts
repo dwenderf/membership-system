@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { logger } from '@/lib/logging/logger'
 import { authorizeCronRequest } from '@/lib/cron/auth'
+import { releaseStaleProcessingHolds } from '@/lib/registration-holds'
 import { abandonCartsBeforePayment, abandonCartsWithPayment } from '@/lib/cron/abandon-carts'
 
 /**
@@ -13,6 +14,7 @@ import { abandonCartsBeforePayment, abandonCartsWithPayment } from '@/lib/cron/a
  * one failing step never masks another:
  *
  *  1. expireAbandonedRegistrations — awaiting_payment rows the user never paid
+ *     (then releaseStaleProcessingHolds — 'processing' rows whose PaymentIntent is dead, e.g. abandoned 3DS)
  *  2. abandonStaleCarts            — staged Xero rows for carts never paid for (src/lib/cron/abandon-carts.ts)
  *  3. pruneOldEmailLogs            — email_logs past the 90-day retention window
  *
@@ -125,6 +127,8 @@ export async function GET(request: NextRequest) {
   const startTime = Date.now()
   const results = {
     registrationsExpired: 0,
+    staleProcessingReleased: 0,
+    staleProcessingNeedsReconciliation: 0,
     cartInvoicesAbandoned: 0,
     cartPaymentsAbandoned: 0,
     cartInvoicesAbandonedBeforePayment: 0,
@@ -156,6 +160,17 @@ export async function GET(request: NextRequest) {
     } catch (error) {
       results.errors.push(
         `Abandoned registration expiry error: ${error instanceof Error ? error.message : 'Unknown error'}`
+      )
+    }
+
+    try {
+      const holds = await releaseStaleProcessingHolds(supabase)
+      results.staleProcessingReleased = holds.released
+      results.staleProcessingNeedsReconciliation = holds.needsReconciliation
+      holds.errors.forEach(e => results.errors.push(`Stale processing hold error: ${e}`))
+    } catch (error) {
+      results.errors.push(
+        `Stale processing hold error: ${error instanceof Error ? error.message : 'Unknown error'}`
       )
     }
 
@@ -210,6 +225,8 @@ export async function GET(request: NextRequest) {
       {
         duration,
         registrationsExpired: results.registrationsExpired,
+        staleProcessingReleased: results.staleProcessingReleased,
+        staleProcessingNeedsReconciliation: results.staleProcessingNeedsReconciliation,
         cartInvoicesAbandoned: results.cartInvoicesAbandoned,
         cartPaymentsAbandoned: results.cartPaymentsAbandoned,
         cartInvoicesAbandonedBeforePayment: results.cartInvoicesAbandonedBeforePayment,

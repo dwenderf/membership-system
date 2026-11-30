@@ -476,8 +476,9 @@ export async function GET(request: NextRequest) {
           countsMap.set(regId, new Map())
         }
 
-        // Only count active (non-refunded) members — matches email recipient logic
-        if (count.payment_status !== 'refunded') {
+        // Only count paid members — matches the roster, email recipients and financials.
+        // Excluding only 'refunded' would also count expired/failed/awaiting_payment/processing rows.
+        if (count.payment_status === 'paid') {
           const regMap = countsMap.get(regId)!
           regMap.set(catName, (regMap.get(catName) || 0) + 1)
         }

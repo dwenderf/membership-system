@@ -1733,6 +1733,19 @@ export async function POST(request: NextRequest) {
             .eq('user_id', userId)
             .eq('registration_id', registrationId)
             .eq('payment_status', 'awaiting_payment') // Only update if still awaiting payment
+
+          // A 'processing' row holds a spot, so a failed payment must release it too, but only
+          // when it belongs to this PaymentIntent (not a newer retry).
+          await supabase
+            .from('user_registrations')
+            .update({
+              payment_status: 'failed',
+              reservation_expires_at: null
+            })
+            .eq('user_id', userId)
+            .eq('registration_id', registrationId)
+            .eq('payment_status', 'processing')
+            .eq('stripe_payment_intent_id', paymentIntent.id)
         }
 
         // Clean up draft invoice if it exists

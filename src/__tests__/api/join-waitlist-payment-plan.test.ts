@@ -17,6 +17,9 @@ jest.mock('@/lib/logging/logger', () => ({
 jest.mock('@/lib/email', () => ({
   emailService: { sendWaitlistAddedNotification: jest.fn().mockResolvedValue(undefined) }
 }))
+jest.mock('@/lib/registration-counts', () => ({
+  getSingleCategoryRegistrationCount: jest.fn().mockResolvedValue(10) // at capacity (max 10)
+}))
 jest.mock('@/lib/services/payment-method-service', () => ({
   getUserSavedPaymentMethodId: jest.fn()
 }))

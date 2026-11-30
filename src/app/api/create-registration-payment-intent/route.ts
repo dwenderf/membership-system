@@ -167,6 +167,32 @@ async function handleFreeRegistration({
         paymentStatus: 'paid'
       }
     )
+    // Free any spots held by abandoned 'processing' payments first (same sweep as the paid path),
+    // so a dead PaymentIntent from an earlier attempt cannot block this registration.
+    try {
+      await releaseStaleProcessingHolds(adminSupabase, { registrationId })
+    } catch (sweepError) {
+      logger.logPaymentProcessing('stale-hold-sweep-error', 'Stale processing hold sweep failed', { registrationId, error: sweepError instanceof Error ? sweepError.message : String(sweepError) }, 'warn')
+    }
+
+    // A live checkout for a DIFFERENT category of this event must not be taken over: its
+    // PaymentIntent could still succeed and charge the user for a registration that was
+    // silently converted into this free one.
+    const { data: otherLiveHold } = await adminSupabase
+      .from('user_registrations')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('registration_id', registrationId)
+      .eq('payment_status', 'awaiting_payment')
+      .neq('registration_category_id', categoryId)
+      .gt('reservation_expires_at', new Date().toISOString())
+      .limit(1)
+    if (otherLiveHold && otherLiveHold.length > 0) {
+      return NextResponse.json({
+        error: 'You have another checkout in progress for this event. Please finish or cancel it before registering for a different category.'
+      }, { status: 409 })
+    }
+
     // Take the spot through the same atomic capacity check as paid registrations (a free
     // registration must not exceed capacity either), then mark that row paid.
     const { data: freeReserve, error: freeReserveError } = await adminSupabase.rpc('reserve_registration_spot', {
@@ -207,8 +233,9 @@ async function handleFreeRegistration({
         registered_at: new Date().toISOString(),
       })
       .eq('id', freeReservation.reservation_id)
+      .eq('payment_status', 'awaiting_payment') // only one of two overlapping requests may flip the row
       .select('id')
-      .single()
+      .maybeSingle()
 
     if (reservationError) {
       if (reservationError.code === '23505') { // Duplicate key error
@@ -216,6 +243,10 @@ async function handleFreeRegistration({
       }
       capturePaymentError(reservationError, paymentContext, 'error')
       return NextResponse.json({ error: 'Failed to reserve spot' }, { status: 500 })
+    }
+    if (!reservationData) {
+      // Another request already completed this registration; do not repeat staging/confirmation side effects.
+      return NextResponse.json({ error: 'You are already registered for this category' }, { status: 409 })
     }
 
     // Create staging record immediately with invoice line items

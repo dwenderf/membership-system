@@ -1,3 +1,4 @@
+import { getSingleCategoryRegistrationCount } from '@/lib/registration-counts'
 import { NextRequest, NextResponse } from 'next/server'
 import { formatSeasonWithDates } from '@/lib/email/season-label'
 
@@ -219,20 +220,18 @@ export async function POST(request: NextRequest) {
       }, { status: 400 })
     }
 
-    // Check current registration count for this category
-    const { count: currentCount, error: countError } = await supabase
-      .from('user_registrations')
-      .select('*', { count: 'exact', head: true })
-      .eq('registration_category_id', categoryId)
-      .eq('payment_status', 'paid')
-
-    if (countError) {
-      logger.logPaymentProcessing('waitlist-capacity-check-failed', 'Error checking category capacity', { userId: user.id, registrationId, categoryId, error: countError.message }, 'error')
+    // Same capacity rule as checkout (paid + processing + unexpired holds, all users), so the page
+    // and this gate agree. A paid-only count here dead-ends users on a category that is held.
+    let currentCount: number
+    try {
+      currentCount = await getSingleCategoryRegistrationCount(categoryId, { throwOnError: true })
+    } catch (countError) {
+      logger.logPaymentProcessing('waitlist-capacity-check-failed', 'Error checking category capacity', { userId: user.id, registrationId, categoryId, error: countError instanceof Error ? countError.message : String(countError) }, 'error')
       return NextResponse.json({ error: 'Failed to check category capacity' }, { status: 500 })
     }
 
     // Verify category is actually at capacity (currentCount < max_capacity means space remains)
-    if (currentCount !== null && currentCount < category.max_capacity) {
+    if (currentCount < category.max_capacity) {
       return NextResponse.json({
         error: 'This category is not at capacity. You can register normally.'
       }, { status: 400 })

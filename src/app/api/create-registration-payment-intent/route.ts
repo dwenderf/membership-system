@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { calculateFirstInstallmentAmount, buildPaymentPlanIntentMetadata } from '@/lib/payment-plan-utils'
 import { getStripe } from '@/lib/stripe/server-client'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
-import { getSingleCategoryRegistrationCount } from '@/lib/registration-counts'
 import { getBaseUrl } from '@/lib/url-utils'
 import { xeroStagingManager, StagingPaymentData } from '@/lib/xero/staging'
 import { logger } from '@/lib/logging/logger'
@@ -798,9 +797,7 @@ export async function POST(request: NextRequest) {
         .eq('registration_id', registrationId)
       
       // Separate records by status
-      const awaitingPaymentRecords = existingRecords?.filter(r => r.payment_status === 'awaiting_payment') || []
       const processingRecords = existingRecords?.filter(r => r.payment_status === 'processing') || []
-      const failedRecords = existingRecords?.filter(r => r.payment_status === 'failed' || r.payment_status === 'expired') || []
       
       // Handle 'processing' records - check Stripe status before blocking
       if (processingRecords.length > 0) {
@@ -929,114 +926,9 @@ export async function POST(request: NextRequest) {
         }
       }
       
-      // Handle 'awaiting_payment' records - update existing record with fresh timer
-      if (awaitingPaymentRecords.length > 0) {
-        const existingRecord = awaitingPaymentRecords[0]
-        logger.logPaymentProcessing(
-          'update-awaiting-payment',
-          'Updating existing awaiting_payment record with fresh timer',
-          { 
-            userId: user.id, 
-            registrationId,
-            recordId: existingRecord.id
-          },
-          'info'
-        )
-        
-        const { error: updateError } = await adminSupabase
-          .from('user_registrations')
-          .update({
-            reservation_expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(), // Fresh 5-minute timer
-            stripe_payment_intent_id: null, // Clear any old payment intent
-            registered_at: null // Clear registration timestamp
-          })
-          .eq('id', existingRecord.id)
-          .select()
-          .single()
-        
-        if (updateError) {
-          logger.logPaymentProcessing(
-            'update-awaiting-payment-error',
-            'Error updating awaiting_payment record',
-            { 
-              userId: user.id, 
-              registrationId,
-              recordId: existingRecord.id,
-              error: updateError.message
-            },
-            'error'
-          )
-          // Fall through to create new record
-        } else {
-          logger.logPaymentProcessing(
-            'update-awaiting-payment-success',
-            'Updated awaiting_payment record with fresh timer',
-            { 
-              userId: user.id, 
-              registrationId,
-              recordId: existingRecord.id
-            },
-            'info'
-          )
-          // Skip creating new record, continue with payment intent creation for existing record
-          reservationId = existingRecord.id
-        }
-      }
-      
-      // Handle 'failed' records - reuse the most recent failed record for retry
-      if (failedRecords.length > 0) {
-        const failedRecord = failedRecords[0] // Use most recent failed record
-        logger.logPaymentProcessing(
-          'retry-failed-record',
-          'Found failed payment record - reusing for retry attempt',
-          { 
-            userId: user.id, 
-            registrationId,
-            recordId: failedRecord.id
-          },
-          'info'
-        )
-        
-        const { error: updateError } = await adminSupabase
-          .from('user_registrations')
-          .update({
-            payment_status: 'awaiting_payment',
-            reservation_expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(), // Fresh 5-minute timer
-            stripe_payment_intent_id: null, // Clear previous payment intent
-            registered_at: null // Clear registration timestamp
-          })
-          .eq('id', failedRecord.id)
-          .select()
-          .single()
-        
-        if (updateError) {
-          logger.logPaymentProcessing(
-            'retry-failed-record-error',
-            'Error updating failed record',
-            { 
-              userId: user.id, 
-              registrationId,
-              recordId: failedRecord.id,
-              error: updateError.message
-            },
-            'error'
-          )
-          // Fall through to create new record
-        } else {
-          logger.logPaymentProcessing(
-            'retry-failed-record-success',
-            'Updated failed record for retry with fresh timer',
-            { 
-              userId: user.id, 
-              registrationId,
-              recordId: failedRecord.id
-            },
-            'info'
-          )
-          // Skip creating new record, continue with payment intent creation for existing record
-          reservationId = failedRecord.id
-        }
-      }
+      // awaiting_payment / failed / expired rows are refreshed by reserve_registration_spot below,
+      // after the capacity check, so a full category never leaves a phantom hold behind.
+    
     } catch (cleanupError) {
       logger.logPaymentProcessing(
         'cleanup-error',
@@ -1051,125 +943,50 @@ export async function POST(request: NextRequest) {
       // Continue anyway - the insert will handle duplicates
     }
 
-    // STEP 2: Check capacity FIRST if applicable (before creating record)
-    // max_capacity === 0 means waitlist-only, so we check for null/undefined (truly unlimited)
-    if (selectedCategory.max_capacity !== null && selectedCategory.max_capacity !== undefined) {
-      // Get current count including active reservations
-      const currentCount = await getSingleCategoryRegistrationCount(categoryId)
+    // STEP 2: Atomically check capacity and take (or refresh) the 5-minute hold.
+    // The SQL function locks the category row, so concurrent checkouts cannot both pass.
+    // Uses the admin client: RLS hides other users' reservations from a user-scoped client.
+    const reserveClient = createAdminClient()
+    const { data: reserveResult, error: reserveError } = await reserveClient.rpc('reserve_registration_spot', {
+      p_user_id: user.id,
+      p_registration_id: registrationId,
+      p_category_id: categoryId,
+      p_registration_fee: amount,
+      p_amount_paid: finalAmount,
+      p_presale_code: presaleCode || null,
+      p_hold_seconds: 5 * 60,
+    })
 
-      if (currentCount >= selectedCategory.max_capacity) {
+    if (reserveError || !reserveResult) {
+      logger.logPaymentProcessing(
+        'reservation-creation-error',
+        'Reservation creation error',
+        { userId: user.id, registrationId, categoryId, error: reserveError?.message },
+        'error'
+      )
+      capturePaymentError(reserveError || new Error('Empty reserve_registration_spot result'), paymentContext, 'error')
+      return NextResponse.json({ error: 'Failed to reserve spot' }, { status: 500 })
+    }
+
+    const reservation = reserveResult as { ok: boolean; reason?: string; reservation_id?: string; expires_at?: string }
+    if (!reservation.ok) {
+      if (reservation.reason === 'full') {
         capturePaymentError(new Error('Registration full'), paymentContext, 'warning')
         return NextResponse.json({
           error: 'This category is at capacity',
           shouldShowWaitlist: true
         }, { status: 400 })
       }
-    }
-
-    // STEP 3: Create reservation record (for ALL categories, not just those with max_capacity)
-    // This ensures the webhook can find and update the record when payment succeeds
-    if (!reservationId) {
-      logger.logPaymentProcessing(
-        'create-user-registration',
-        'Creating user_registrations record (payment intent creation)',
-        {
-          userId: user.id,
-          registrationId,
-          categoryId,
-          hasMaxCapacity: !!selectedCategory.max_capacity
-        }
-      )
-
-      // Create processing reservation (5 minute expiration)
-      const expiresAt = new Date(Date.now() + 5 * 60 * 1000) // 5 minutes from now
-
-      const { data: reservation, error: reservationError } = await adminSupabase
-        .from('user_registrations')
-        .insert({
-          user_id: user.id,
-          registration_id: registrationId,
-          registration_category_id: categoryId,
-          payment_status: 'awaiting_payment',
-          reservation_expires_at: expiresAt.toISOString(),
-          registration_fee: amount,
-          amount_paid: finalAmount,
-          presale_code_used: presaleCode || null,
-        })
-        .select()
-        .single()
-
-      if (reservationError) {
-        logger.logPaymentProcessing(
-          'reservation-creation-error',
-          'Reservation creation error',
-          {
-            userId: user.id,
-            registrationId,
-            categoryId,
-            error: reservationError.message,
-            code: reservationError.code
-          },
-          'error'
-        )
-
-        // Check if this is a duplicate registration error
-        if (reservationError.code === '23505') { // Unique constraint violation
-          // Check what type of existing registration exists
-          const { data: existingReg } = await supabase
-            .from('user_registrations')
-            .select('payment_status')
-            .eq('user_id', user.id)
-            .eq('registration_id', registrationId)
-            .single()
-
-          logger.logPaymentProcessing(
-            'existing-registration-found',
-            'Existing registration found during reservation creation',
-            {
-              userId: user.id,
-              registrationId,
-              categoryId,
-              existingPaymentStatus: existingReg?.payment_status
-            },
-            'info'
-          )
-
-          return NextResponse.json({
-            error: existingReg?.payment_status === 'paid'
-              ? 'You are already registered for this event'
-              : 'Registration conflict - please try again'
-          }, { status: 400 })
-        }
-
-        // Could be a race condition - check capacity again if applicable
-        if (selectedCategory.max_capacity !== null && selectedCategory.max_capacity !== undefined) {
-          const recheckedCount = await getSingleCategoryRegistrationCount(categoryId)
-          if (recheckedCount >= selectedCategory.max_capacity) {
-            return NextResponse.json({
-              error: 'This category just became full',
-              shouldShowWaitlist: true
-            }, { status: 400 })
-          }
-        }
-
-        capturePaymentError(reservationError, paymentContext, 'error')
-        return NextResponse.json({ error: 'Failed to reserve spot' }, { status: 500 })
-      } else {
-        reservationId = reservation.id
+      if (reservation.reason === 'already_paid') {
+        return NextResponse.json({ error: 'You are already registered for this event' }, { status: 400 })
       }
-    } else {
-      logger.logPaymentProcessing(
-        'using-existing-reservation',
-        'Using existing updated record as reservation',
-        {
-          userId: user.id,
-          registrationId,
-          categoryId,
-          reservationId
-        },
-        'info'
-      )
+      capturePaymentError(new Error(`Reservation refused: ${reservation.reason}`), paymentContext, 'error')
+      return NextResponse.json({ error: 'Failed to reserve spot' }, { status: 500 })
     }
+
+    reservationId = reservation.reservation_id || null
+    const reservationExpiresAt = reservation.expires_at || new Date(Date.now() + 5 * 60 * 1000).toISOString()
+
 
     // Fetch user details for customer info
     const { data: userProfile, error: profileError } = await supabase
@@ -1590,7 +1407,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       clientSecret: paymentIntent.client_secret,
       paymentIntentId: paymentIntent.id,
-      reservationExpiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(), // Always show 5-minute timer for all registrations
+      reservationExpiresAt,
       originalAmount: amount,
       discountAmount: discountAmount,
       finalAmount: finalAmount,

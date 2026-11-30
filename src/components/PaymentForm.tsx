@@ -116,6 +116,31 @@ export default function PaymentForm({
     setIsLoading(true)
 
     try {
+      // For registrations, lock in the spot server-side before any money moves. If the
+      // reservation lapsed and the category filled up, stop here instead of charging.
+      if (registrationId && categoryId) {
+        let commitOk = false
+        let commitMessage = 'Could not confirm your spot. Please try again.'
+        try {
+          const commitResponse = await fetch('/api/commit-registration-spot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ registrationId, categoryId }),
+          })
+          commitOk = commitResponse.ok
+          if (!commitOk) {
+            const commitData = await commitResponse.json().catch(() => null)
+            if (commitData?.error) commitMessage = commitData.error
+          }
+        } catch {
+          // Network failure: fail closed, the user can retry
+        }
+        if (!commitOk) {
+          onError(commitMessage)
+          return
+        }
+      }
+
       // Confirm payment with Stripe first to get payment intent
       const { error, paymentIntent } = await stripe.confirmPayment({
         elements,

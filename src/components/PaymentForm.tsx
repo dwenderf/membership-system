@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { commitRegistrationSpot } from '@/lib/commit-registration-spot-client'
 import { useStripe, useElements, PaymentElement } from '@stripe/react-stripe-js'
 
 // Force import client config
@@ -57,14 +58,16 @@ export default function PaymentForm({
   const [isElementsReady, setIsElementsReady] = useState(false)
   const [isFormComplete, setIsFormComplete] = useState(false)
   const [timeLeft, setTimeLeft] = useState<number | null>(null)
+  const [committedExpiresAt, setCommittedExpiresAt] = useState<string | null>(null)
+  const activeExpiresAt = committedExpiresAt ?? reservationExpiresAt
 
   // Initialize and update countdown timer
   useEffect(() => {
-    if (!reservationExpiresAt) return
+    if (!activeExpiresAt) return
 
     const updateTimer = () => {
       const now = new Date()
-      const expires = new Date(reservationExpiresAt)
+      const expires = new Date(activeExpiresAt)
       const secondsLeft = Math.max(0, Math.floor((expires.getTime() - now.getTime()) / 1000))
       
       setTimeLeft(secondsLeft)
@@ -81,7 +84,7 @@ export default function PaymentForm({
     const timer = setInterval(updateTimer, 1000)
     
     return () => clearInterval(timer)
-  }, [reservationExpiresAt, onTimerExpired])
+  }, [activeExpiresAt, onTimerExpired])
 
   // Check if Elements are ready for form validation
   useEffect(() => {
@@ -119,26 +122,14 @@ export default function PaymentForm({
       // For registrations, lock in the spot server-side before any money moves. If the
       // reservation lapsed and the category filled up, stop here instead of charging.
       if (registrationId && categoryId) {
-        let commitOk = false
-        let commitMessage = 'Could not confirm your spot. Please try again.'
-        try {
-          const commitResponse = await fetch('/api/commit-registration-spot', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ registrationId, categoryId }),
-          })
-          commitOk = commitResponse.ok
-          if (!commitOk) {
-            const commitData = await commitResponse.json().catch(() => null)
-            if (commitData?.error) commitMessage = commitData.error
-          }
-        } catch {
-          // Network failure: fail closed, the user can retry
-        }
-        if (!commitOk) {
-          onError(commitMessage)
+        const commit = await commitRegistrationSpot(registrationId, categoryId)
+        if (!commit.ok) {
+          onError(commit.message)
           return
         }
+        // The hold is now 15 minutes; keep the countdown in step so the original 5-minute
+        // timer cannot release the reservation while Stripe is confirming.
+        if (commit.expiresAt) setCommittedExpiresAt(commit.expiresAt)
       }
 
       // Confirm payment with Stripe first to get payment intent

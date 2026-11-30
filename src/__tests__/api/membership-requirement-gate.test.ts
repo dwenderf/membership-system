@@ -53,6 +53,13 @@ jest.mock('@/lib/payment-completion-processor', () => ({
   paymentProcessor: {}
 }))
 
+jest.mock('@/lib/registration-counts', () => ({
+  getSingleCategoryRegistrationCount: jest.fn().mockResolvedValue(0)
+}))
+jest.mock('@/lib/registration-holds', () => ({
+  releaseStaleProcessingHolds: jest.fn().mockResolvedValue({ released: 0, needsReconciliation: 0, stillHeld: 0, errors: [] })
+}))
+
 jest.mock('@/lib/services/payment-method-service', () => ({
   getUserSavedPaymentMethodId: jest.fn()
 }))
@@ -211,7 +218,16 @@ describe('membership requirement gate - route enforcement', () => {
           })
         })
 
-      ;(createAdminClient as jest.Mock).mockReturnValue({ from: jest.fn().mockReturnValue({ insert: jest.fn().mockResolvedValue({ error: null }) }), rpc })
+      // Admin client: policy_acceptance_logs insert, plus the chained select the free path
+      // uses to look for another live checkout (no rows).
+      const adminChain: Record<string, unknown> = new Proxy({}, {
+        get(_t, prop: string) {
+          if (prop === 'then') return (ok: (v: unknown) => void) => Promise.resolve({ data: [], error: null }).then(ok)
+          if (prop === 'insert') return jest.fn().mockResolvedValue({ error: null })
+          return () => adminChain
+        }
+      })
+      ;(createAdminClient as jest.Mock).mockReturnValue({ from: jest.fn().mockReturnValue(adminChain), rpc })
 
       const response = await callFreeRegistration(supabaseFrom)
       const body = await response.json()
@@ -306,21 +322,15 @@ describe('membership requirement gate - route enforcement', () => {
         .mockReturnValueOnce(buildCategoryLookup()) // registration_categories select
         .mockReturnValueOnce(buildRegistrationRequirementsLookup()) // registrations select
         .mockReturnValueOnce(qualifyingMembership()) // user_memberships
-        .mockReturnValueOnce({ // capacity count query - fails generically to stop the test here
-          select: jest.fn().mockReturnValue({
-            eq: jest.fn().mockReturnValue({
-              eq: jest.fn().mockResolvedValue({ count: null, error: { message: 'boom' } })
-            })
-          })
-        })
 
       const response = await callJoinWaitlist(supabaseFrom)
       const body = await response.json()
 
       // Distinguishable from the membership-rejection response: the gate let the
-      // user through to the (unrelated) capacity check, which we made fail generically.
-      expect(response.status).toBe(500)
-      expect(body.error).toBe('Failed to check category capacity')
+      // user through to the (unrelated) capacity check, which reports the category
+      // (mocked count 0 of 88) is not at capacity.
+      expect(response.status).toBe(400)
+      expect(body.error).toContain('not at capacity')
     })
   })
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { commitRegistrationSpot } from '@/lib/commit-registration-spot-client'
 import { useStripe } from '@stripe/react-stripe-js'
 import { formatPaymentMethodDescription, extractPaymentMethodInfo, type PaymentMethodInfo } from '@/lib/payment-method-utils'
@@ -66,8 +66,11 @@ export default function SavedPaymentConfirmation({
   const [loading, setLoading] = useState(true)
   const [isProcessing, setIsProcessing] = useState(false)
   const [timeLeft, setTimeLeft] = useState<number | null>(null)
+  // A submit in flight (commit + Stripe confirmation) must not be torn down by the countdown.
+  const submittingRef = useRef(false)
   const [committedExpiresAt, setCommittedExpiresAt] = useState<string | null>(null)
   const activeExpiresAt = committedExpiresAt ?? reservationExpiresAt
+  useEffect(() => { submittingRef.current = isProcessing }, [isProcessing])
 
   // Initialize and update countdown timer
   useEffect(() => {
@@ -80,7 +83,7 @@ export default function SavedPaymentConfirmation({
       
       setTimeLeft(secondsLeft)
       
-      if (secondsLeft === 0 && onTimerExpired) {
+      if (secondsLeft === 0 && onTimerExpired && !submittingRef.current) {
         onTimerExpired()
       }
     }

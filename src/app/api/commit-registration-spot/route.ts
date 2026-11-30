@@ -38,9 +38,14 @@ export async function POST(request: NextRequest) {
 
     const result = data as { ok: boolean; reason?: string; expires_at?: string }
     if (!result.ok) {
-      const message = result.reason === 'full'
-        ? 'Sorry, this spot was released and the category is now full. You have not been charged.'
-        : 'We could not find your reservation. Please start the registration again. You have not been charged.'
+      const message =
+        result.reason === 'full'
+          ? 'Sorry, this spot was released and the category is now full. You have not been charged.'
+          : result.reason === 'already_paid'
+            ? 'You are already registered for this event. You have not been charged again.'
+            : result.reason === 'processing'
+              ? 'A payment for this event is already in progress. Please wait for it to complete. You have not been charged again.'
+              : 'We could not find your reservation. Please start the registration again. You have not been charged.'
       return NextResponse.json({ error: message, reason: result.reason }, { status: 409 })
     }
 

@@ -492,9 +492,12 @@ If you're branching by hand, a short descriptive slug is enough — match the
 change, not a fixed prefix taxonomy.
 
 ### Pull Requests
-Work lands on `main` through pull requests, merged as merge commits
-(`Merge pull request #N from dwenderf/<branch>`). Reference the issue the PR
-closes in the description so it closes on merge.
+Work lands on `development` through pull requests from a feature branch,
+squash-merged. `development` is then promoted into `main` with a PR merged as a
+regular merge commit (`Merge pull request #N from nycpha/development`). Neither
+branch accepts direct pushes. Reference the issue the PR closes in the
+description, and repeat the closing keyword in the promotion PR so the issue
+closes (see AGENTS.md "Git workflow").
 
 ### Pre-Commit Checklist
 - [ ] Remove any console.log debugging statements

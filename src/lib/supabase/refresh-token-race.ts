@@ -7,7 +7,7 @@
  * an expired/revoked/absent session, it doesn't mean the user is logged
  * out, just that this particular request lost the race.
  *
- * See https://github.com/dwenderf/membership-system/issues/393.
+ * See https://github.com/nycpha/membership-system/issues/393.
  */
 export function isRefreshTokenAlreadyUsedError(error: unknown): boolean {
   return (

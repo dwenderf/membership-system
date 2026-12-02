@@ -29,7 +29,7 @@ Main project planning document containing:
 
 ## 🎯 Feature Work and Issue Tracking
 
-**Feature specs, bug reports, and planning live in [GitHub Issues](https://github.com/dwenderf/membership-system/issues), not in this directory.**
+**Feature specs, bug reports, and planning live in [GitHub Issues](https://github.com/nycpha/membership-system/issues), not in this directory.**
 
 Open an issue to propose a feature, report a bug, or track work in progress. Design discussion belongs in the issue thread and its linked pull requests, so that tracking, review, and history stay in one place.
 

@@ -9,7 +9,7 @@ A comprehensive membership and registration system for adult hockey associations
 
 Every promotion PR (`development` → `main`) will show GitHub's "This branch is out-of-date with the base branch" banner, even when it's the very first check after opening the PR and even with only one merge into `development` since the last promotion. This is expected, not a sign of missing work: each promotion creates a merge commit that lives only on `main` (it's never merged back into `development`, since promotion is one-directional), so `main`'s tip is immediately a commit `development` doesn't have in its ancestry — regardless of how many feature merges land in `development` afterward. It recurs on every single promotion. Content-wise the branches stay identical (verify with `git diff main development`, ignoring the promotion PR's own new files, if in doubt); the banner is purely an artifact of merge-commit ancestry. Click "Merge pull request" directly — clicking "Update branch" instead would merge `main` into `development` first, which isn't part of this workflow and adds a pointless extra merge commit, since there's nothing for it to actually bring in.
 
-That only works while the ruleset for `main` does **not** require branches to be up to date before merging; with that rule on, every promotion is blocked as "behind". To check that the *content* really is in sync, `scripts/ci/check-branch-drift.sh` does an in-memory merge of `main` into `development` and fails if it would change anything (a plain `git diff main development` is noisy because `development` is usually ahead). The `Branch drift` workflow runs it after every push to `main` and daily. The `Promotion guard` workflow fails any PR into `main` that does not come from `development`, so nothing lands on `main` that `development` lacks; make its job, `Promotion source is development`, a required check on `main`. For an emergency hotfix straight to `main`, merge as a ruleset bypass actor, then merge `main` back into `development`.
+That only works while the ruleset for `main` does **not** require branches to be up to date before merging; with that rule on, every promotion is blocked as "behind" (see [Branch protection](#branch-protection-rulesets) for why `main` and `development` have separate rulesets). To check that the *content* really is in sync, `scripts/ci/check-branch-drift.sh` does an in-memory merge of `main` into `development` and fails if it would change anything (a plain `git diff main development` is noisy because `development` is usually ahead). The `Branch drift` workflow runs it after every push to `main` and daily. The `Promotion guard` workflow fails any PR into `main` that does not come from `development`, so nothing lands on `main` that `development` lacks; its job, `Promotion source is development`, is a required check on `main`. For an emergency hotfix straight to `main`, merge as a ruleset bypass actor, then merge `main` back into `development`.
 
 ## Features
 
@@ -295,16 +295,33 @@ It needs read access to the target database: `SUPABASE_DB_URL` for `supabase-dev
 
 **Those checks only block a merge if you require them.** Without a ruleset, a red pull request can still be merged and anyone can push straight to `main`, skipping the checks entirely — "we always use a PR" is a convention rather than a guarantee.
 
-Settings → **Rules** → **Rulesets** → New branch ruleset. One ruleset covers both branches: under *Target branches* → Include → add `main` and `development`. Set **Enforcement status: Active** — a ruleset can be saved in Disabled or Evaluate mode, where it reports without blocking anything. Leave the **bypass list empty**; adding "Repository admin" makes the whole thing advisory for exactly the person doing the merging.
+### Branch protection (rulesets)
 
-Rules to enable:
+Settings → **Rules** → **Rulesets**. There are **two** rulesets, one per protected branch, rather than a single ruleset covering both. Set **Enforcement status: Active** on each — a ruleset can be saved in Disabled or Evaluate mode, where it reports without blocking anything. Leave each **bypass list empty**; adding "Repository admin" makes the whole thing advisory for exactly the person doing the merging.
+
+**Development - PR Protection** — targets `development` only:
 
 | Rule | Setting |
 |---|---|
 | Require a pull request before merging | On, with **required approvals: 0** |
-| Require status checks to pass | On — add `test`, `schema`, and `Migration applied to target database`, and tick *Require branches to be up to date before merging* |
-| Restrict deletions | On (default) |
-| Block force pushes | On (default) |
+| Require status checks to pass | On — `test`, `schema`, and `Migration applied to target database`, with **Require branches to be up to date before merging ON** |
+| Restrict deletions | On |
+| Block force pushes | On |
+
+**Main - PR Protection** — targets `main` only. Identical, except for two differences in the status-check rule:
+
+| Rule | Setting |
+|---|---|
+| Require a pull request before merging | On, with **required approvals: 0** |
+| Require status checks to pass | On — `test`, `schema`, `Migration applied to target database`, **and `Promotion source is development`** (the job in `.github/workflows/promotion-guard.yml`), with **Require branches to be up to date before merging OFF** |
+| Restrict deletions | On |
+| Block force pushes | On |
+
+**Why `main` differs.** Feature PRs are squash-merged into `development`, and promotions are regular merges into `main`. Every squash merge creates a commit on `development` that `main` doesn't have in its ancestry, and every promotion merge commit lives only on `main`, so `development` always reads as "behind" `main` even when the files are identical. With *Require branches to be up to date* on, GitHub blocked every promotion for that reason. On `development` the rule is useful (a feature branch really can be stale against it) and costs nothing, so it stays on there.
+
+**What protects `main` from drift instead.** Not the up-to-date rule, which only compares commit ancestry. The `Branch drift` workflow (`scripts/ci/check-branch-drift.sh`) compares *content*: it does an in-memory merge of `main` into `development` and fails if that would change any file. `Promotion source is development` additionally stops anything but `development` from being merged into `main` in the first place.
+
+**Deliberately not required:** the Vercel deployment checks and CodeQL. Neither is in either ruleset's required list, so a failing or missing Vercel/CodeQL run does not block a merge. `test` and `schema` already run the build, type-check, lint and schema verification in CI.
 
 Required approvals defaults to 1, and nobody can approve their own pull request — on a repository with effectively one maintainer that setting locks you out of merging your own work. Zero still gives you the pull request and the checks.
 
@@ -319,7 +336,7 @@ Rules to leave off:
 Two things about the status checks specifically:
 
 - **A check only appears in the picker once it has run at least once.** `schema` is newer than `test`, so it may not be listed until a pull request has exercised it. The same applies to `Migration applied to target database`, which is newer still. Add each afterwards rather than typing the name by hand — a ruleset treats an unrecognised check as "never reported" and blocks every merge until something reports it.
-- **Do require `Migration applied to target database`, but not `Apply database migrations`.** The former runs on `pull_request` and is what actually blocks a merge ahead of an unapplied migration (see "Enforcing it before merge" above). The latter never runs on pull requests at all, so requiring it would deadlock every merge waiting for a check that can't report.
+- **Do require `Migration applied to target database` (on both rulesets), but not `Apply database migrations`.** The former runs on `pull_request` and is what actually blocks a merge ahead of an unapplied migration (see "Enforcing it before merge" above). The latter never runs on pull requests at all, so requiring it would deadlock every merge waiting for a check that can't report.
 
 One consequence to expect: with a pull request required on `main`, promoting `development` → `main` becomes a pull request rather than a local merge and push. Same result, one extra step, and the checks run against the exact commit that lands.
 

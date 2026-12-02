@@ -4,14 +4,22 @@
 # -> main). Dependabot targets the default branch (`main`) unless told otherwise, which landed the
 # minimatch bump (#534) on `main` only and left the two branches with different code.
 #
-# open-pull-requests-limit: 0 keeps this file from switching on routine version-update PRs, which
-# are not enabled today. Dependabot security updates are unaffected by that limit. Raise it
-# (for example to 5) if you want weekly version-update PRs against `development`.
+# Grouping keeps the PR count small: all security fixes arrive as one PR, and routine updates as one
+# weekly PR for minor and patch changes only (major versions are left alone). A group counts as one
+# PR against open-pull-requests-limit.
 version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/"
     target-branch: "development"
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 2
     schedule:
       interval: "weekly"
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-version-updates:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

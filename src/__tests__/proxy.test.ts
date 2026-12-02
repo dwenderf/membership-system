@@ -28,6 +28,7 @@ const makeSupabase = (user: { id: string } | null, userProfile: UserProfile | nu
     select: jest.fn(() => ({
       eq: jest.fn(() => ({
         single: jest.fn().mockResolvedValue({ data: userProfile }),
+        maybeSingle: jest.fn().mockResolvedValue({ data: userProfile }),
       })),
     })),
   })),

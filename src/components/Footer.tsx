@@ -28,7 +28,7 @@ export default function Footer() {
         .from('users')
         .select('onboarding_completed_at')
         .eq('id', user.id)
-        .single()
+        .maybeSingle()
 
       // User can access dashboard if they exist and have completed onboarding
       setCanAccessDashboard(!!userProfile?.onboarding_completed_at)

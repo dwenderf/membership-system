@@ -1784,7 +1784,7 @@ Planned additions to the test suite:
 
 ### Issues, Bugs, and Feature Requests
 
-**All issue tracking goes through [GitHub Issues](https://github.com/dwenderf/membership-system/issues).**
+**All issue tracking goes through [GitHub Issues](https://github.com/nycpha/membership-system/issues).**
 
 Open an issue to report a bug, propose a feature, or track work in progress.
 Design discussion belongs in the issue thread and its linked pull requests, so
@@ -2293,7 +2293,7 @@ For questions about the codebase or setup process, refer to:
 - **Planning Document**: `docs/PLANNING.md` for detailed architecture
 - **Database Schema**: `supabase/schema.sql` for data models
 - **Email Logs**: Check Supabase `email_logs` table for debugging
-- **Issues**: [GitHub Issues](https://github.com/dwenderf/membership-system/issues) for bugs, feature requests, and work in progress
+- **Issues**: [GitHub Issues](https://github.com/nycpha/membership-system/issues) for bugs, feature requests, and work in progress
 
 ---
 

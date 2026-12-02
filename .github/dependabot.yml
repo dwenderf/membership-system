@@ -1,0 +1,26 @@
+# Dependabot configuration.
+#
+# Dependency PRs must target `development`, like every other change (feature branch -> development
+# -> main). Dependabot targets the default branch (`main`) unless told otherwise, which landed the
+# minimatch bump (#534) on `main` only and left the two branches with different code.
+#
+# Grouping keeps the PR count small: all security fixes arrive as one PR, and routine minor and
+# patch updates as one weekly PR. Major upgrades are not grouped: each opens its own PR so it can be
+# reviewed on its own before merging. Nothing is auto-merged. A group counts as one PR against
+# open-pull-requests-limit.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    target-branch: "development"
+    open-pull-requests-limit: 2
+    schedule:
+      interval: "weekly"
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      npm-version-updates:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

@@ -231,6 +231,8 @@ When opening a promotion PR:
 - **Reference the source PR(s)**, but don't restate their descriptions — the merge commit preserves the history and the link is enough. "Merges `development` into `main`; see #NNN" is fine.
 - **Repeat every closing keyword.** Every `Closes #NNN` / `Fixes #NNN` from the PRs being promoted has to appear in the promotion PR body too, or those issues silently stay open. This is the one part of a promotion PR body that isn't ceremonial — don't drop it for a terser summary.
 
+Only `development` may be merged into `main`. The `Promotion guard` workflow (`.github/workflows/promotion-guard.yml`) fails a PR into `main` from any other branch, a Dependabot PR that targeted the default branch for example. Retarget such a PR to `development` instead of merging it into `main`. If you have to ship an emergency hotfix straight to `main`, do it as a ruleset bypass actor and merge `main` back into `development` afterwards. The `Branch drift` workflow (`scripts/ci/check-branch-drift.sh`) reports when `main` holds code `development` lacks; commit history may differ, only the files matter.
+
 ## Before reporting work complete
 
 Run `npm run build` and paste the raw, unfiltered output — including the final success or error lines. Do not summarize, scope, or filter the result (e.g. "0 errors in modified files"). If the build fails, fix it and re-run; do not report completion with a failing build.

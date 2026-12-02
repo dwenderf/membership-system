@@ -169,7 +169,7 @@ describe('/api/user-alternate-registrations', () => {
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
             eq: jest.fn(() => ({
-              single: jest.fn(() => Promise.resolve({
+              maybeSingle: jest.fn(() => Promise.resolve({
                 data: { id: 'existing-alt-123' },
                 error: null
               }))
@@ -226,7 +226,7 @@ describe('/api/user-alternate-registrations', () => {
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
             eq: jest.fn(() => ({
-              single: jest.fn(() => Promise.resolve({ data: null, error: null }))
+              maybeSingle: jest.fn(() => Promise.resolve({ data: null, error: null }))
             }))
           }))
         }))
@@ -339,7 +339,7 @@ describe('/api/user-alternate-registrations', () => {
         select: jest.fn(() => ({
           eq: jest.fn(() => ({
             eq: jest.fn(() => ({
-              single: jest.fn(() => Promise.resolve({ data: null, error: null }))
+              maybeSingle: jest.fn(() => Promise.resolve({ data: null, error: null }))
             }))
           }))
         }))

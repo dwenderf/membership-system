@@ -37,7 +37,7 @@ export async function completeOnboarding(formData: FormData) {
       .from('users')
       .select('id')
       .eq('id', user.id)
-      .single()
+      .maybeSingle()
 
     // Prepare user data
     const userData = {

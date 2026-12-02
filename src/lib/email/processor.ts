@@ -223,7 +223,7 @@ export class EmailProcessor {
         .eq('email_data->>related_entity_id', event.record_id || 'null')
         .order('created_at', { ascending: false })
         .limit(1)
-        .single()
+        .maybeSingle()
 
       return existingEmail
     } catch {

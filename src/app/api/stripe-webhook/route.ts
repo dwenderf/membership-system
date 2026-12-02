@@ -196,7 +196,7 @@ async function handleMembershipPayment(supabase: SupabaseClient, adminSupabase: 
     .from('user_memberships')
     .select('*')
     .eq('stripe_payment_intent_id', paymentIntent.id)
-    .single()
+    .maybeSingle()
 
   let membershipRecord: UserMembershipRow
 

@@ -101,7 +101,7 @@ export async function proxy(request: NextRequest) {
       .from('users')
       .select('onboarding_completed_at, deleted_at')
       .eq('id', user.id)
-      .single()
+      .maybeSingle()
 
     // Defense in depth: public.users.deleted_at is set only once the linked
     // auth.users record has already been deleted (see src/app/api/delete-account/route.ts),

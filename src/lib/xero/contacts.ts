@@ -44,7 +44,7 @@ export async function syncUserToXeroContact(
       .select('*')
       .eq('user_id', userId)
       .eq('tenant_id', tenantId)
-      .single()
+      .maybeSingle()
 
     let xeroContactId: string | undefined
     let isUpdate = false
@@ -593,7 +593,7 @@ export async function getOrCreateXeroContact(
       .select('*')
       .eq('user_id', userId)
       .eq('tenant_id', tenantId)
-      .single()
+      .maybeSingle()
 
     if (existingContact && existingContact.sync_status === 'synced' && existingContact.xero_contact_id) {
       // SKIP EXPENSIVE VALIDATION: Assume contact is valid since it was synced during onboarding

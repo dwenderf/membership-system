@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
       .select('id')
       .eq('user_id', user.id)
       .eq('registration_id', registration_id)
-      .single()
+      .maybeSingle()
 
     if (existingAlternate) {
       return NextResponse.json({ error: 'You are already registered as an alternate for this registration' }, { status: 400 })

@@ -484,7 +484,9 @@ claude/issue-243-final-piece-6d41d6
 ```
 
 Automated dependency branches come from Dependabot as
-`dependabot/npm_and_yarn/<group>`.
+`dependabot/npm_and_yarn/<group>`. `.github/dependabot.yml` points them at
+`development` (not `main`), so they go through the same feature branch ->
+`development` -> `main` path as everything else.
 
 If you're branching by hand, a short descriptive slug is enough — match the
 change, not a fixed prefix taxonomy.

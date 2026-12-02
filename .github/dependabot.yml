@@ -1,0 +1,17 @@
+# Dependabot configuration.
+#
+# Dependency PRs must target `development`, like every other change (feature branch -> development
+# -> main). Dependabot targets the default branch (`main`) unless told otherwise, which landed the
+# minimatch bump (#534) on `main` only and left the two branches with different code.
+#
+# open-pull-requests-limit: 0 keeps this file from switching on routine version-update PRs, which
+# are not enabled today. Dependabot security updates are unaffected by that limit. Raise it
+# (for example to 5) if you want weekly version-update PRs against `development`.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    target-branch: "development"
+    open-pull-requests-limit: 0
+    schedule:
+      interval: "weekly"

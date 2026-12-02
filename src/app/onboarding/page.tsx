@@ -42,7 +42,7 @@ export default function OnboardingPage() {
         .from('users')
         .select('onboarding_completed_at')
         .eq('id', user.id)
-        .single()
+        .maybeSingle()
 
       if (userData?.onboarding_completed_at) {
         // Already onboarded, redirect to dashboard

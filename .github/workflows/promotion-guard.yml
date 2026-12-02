@@ -1,0 +1,37 @@
+# Only `development` may be merged into `main`.
+#
+# Everything reaches `main` by promoting `development` (see AGENTS.md "Git workflow"). A PR into
+# `main` from any other branch, such as a Dependabot PR that targeted the default branch, puts code
+# on `main` that `development` does not have, and the two branches drift apart.
+#
+# Make this a required status check in the ruleset for `main`. Its name is the job name below:
+# "Promotion source is development". It runs on every PR into `main`, and `edited` covers a PR
+# whose base branch is changed to `main`.
+#
+# Emergency hotfix: merge as a ruleset bypass actor, then merge `main` back into `development`.
+name: Promotion guard
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, reopened, synchronize, edited ]
+
+jobs:
+  promotion-source:
+    name: Promotion source is development
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the PR to come from this repo's development branch
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" = "$BASE_REPO" ] && [ "$HEAD_REF" = "development" ]; then
+            echo "OK: promoting development into main."
+            exit 0
+          fi
+          echo "::error::PRs into main must come from the development branch of $BASE_REPO, not '$HEAD_REF' in '$HEAD_REPO'. Retarget this PR to development (change its base branch), and it reaches main with the next promotion."
+          exit 1

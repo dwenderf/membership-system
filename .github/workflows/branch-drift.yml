@@ -1,0 +1,30 @@
+# Reports when `main` holds code that `development` does not.
+#
+# Commit history is allowed to differ (squash merges, promotion merge commits). Only the resulting
+# files matter: merging `main` into `development` must change nothing. See
+# scripts/ci/check-branch-drift.sh. Runs after every push to `main` (a promotion, a hotfix, a
+# Dependabot merge), daily as a backstop, and on demand. Not a required check: it does not run on
+# PRs, so a red run here means "go fix the drift", and does not block anything.
+name: Branch drift
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [ main ]
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+
+jobs:
+  drift:
+    name: Branch drift
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main and development
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Compare main with development
+        run: scripts/ci/check-branch-drift.sh origin/development origin/main

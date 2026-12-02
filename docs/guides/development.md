@@ -167,15 +167,17 @@ When creating or modifying RLS policies:
 -- Enable RLS on new tables
 ALTER TABLE table_name ENABLE ROW LEVEL SECURITY;
 
--- Create policies with descriptive names
+-- Create policies with descriptive names. Always write auth.uid() (and auth.role(),
+-- current_setting()) as (SELECT auth.uid()): a bare call can be re-evaluated for every
+-- row, and the Supabase advisor flags it as auth_rls_initplan.
 CREATE POLICY "Users can read their own data" ON table_name
-  FOR SELECT USING (auth.uid() = user_id);
+  FOR SELECT USING ((SELECT auth.uid()) = user_id);
 
 CREATE POLICY "Admins can manage all data" ON table_name
   FOR ALL USING (
     EXISTS (
       SELECT 1 FROM users 
-      WHERE users.id = auth.uid() 
+      WHERE users.id = (SELECT auth.uid())
       AND users.is_admin = true
     )
   );
@@ -482,7 +484,9 @@ claude/issue-243-final-piece-6d41d6
 ```
 
 Automated dependency branches come from Dependabot as
-`dependabot/npm_and_yarn/<group>`.
+`dependabot/npm_and_yarn/<group>`. `.github/dependabot.yml` points them at
+`development` (not `main`), so they go through the same feature branch ->
+`development` -> `main` path as everything else.
 
 If you're branching by hand, a short descriptive slug is enough — match the
 change, not a fixed prefix taxonomy.

@@ -107,26 +107,13 @@ npm ls glob minimatch
 
 ---
 
-### `tar` — Dependabot alerts #194–#196, #200–#213 (14 alerts)
+### `tar` — Dependabot alerts #194–#196, #200–#213 (14 alerts) ✅ RESOLVED
 
-**Vulnerabilities:** a batch of node-tar advisories, all high severity except one medium (e.g. a small archive exhausting memory/CPU through path-reservation bookkeeping). The patched version differs per advisory (7.5.24, 8.0.0, 8.0.2); `8.0.2` closes every one, and the 8.x line is the only way to get there.
-**Introduced via:** `@tailwindcss/oxide@4.1.12` (dev, `tar@^7.4.3`). Only its install script (`scripts/install.js`, `require('tar').extract`) uses it, so nothing in the app's runtime depends on it.
+**Vulnerabilities:** a batch of node-tar advisories, all high severity except one medium. The patched version differs per advisory (7.5.24, 8.0.0, 8.0.2); `8.0.2` closes every one.
+**Introduced via:** `@tailwindcss/oxide@4.1.12` (dev, `tar@^7.4.3`), used only by its install-time fallback script.
+**Fix:** bumped `@tailwindcss/postcss`/`tailwindcss` (and the pinned `@tailwindcss/oxide-linux-x64-gnu` optional dependency) to 4.3.5. `@tailwindcss/oxide@4.3.5` has no dependencies, so `tar` is no longer in the tree and no override is needed.
 
-**Why an override (not a parent bump):** `@tailwindcss/oxide` still requires `tar@^7`, so no update within that range reaches 8.0.2.
-
-**Override added:**
-```json
-"@tailwindcss/oxide": {
-  "tar": "^8.0.2"
-}
-```
-
-**Compatibility note:** `tar@8` requires Node `>=22` (the app pins 24). The named `extract` export that oxide's install script uses is unchanged.
-
-#### Acceptance criteria
-- [ ] `@tailwindcss/oxide` depends on `tar@^8.0.2`
-- [ ] Remove the `@tailwindcss/oxide` entry from `overrides` in package.json
-- [ ] Run `npm install` and verify `npm audit` still shows 0 vulnerabilities
+**Rejected approach:** overriding `@tailwindcss/oxide`'s `tar` to `^8.0.2`. In tar 8 `extract()` returns a Promise instead of a stream, and the old oxide `scripts/install.js` does `tarballStream.pipe(extract(...))`, so its fallback installer would crash when the native package is missing.
 
 ### Also cleared by `npm update` (no override)
 

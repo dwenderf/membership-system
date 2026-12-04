@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
             userId,
             null, // no payment ID for alternate sign-ups
             null, // no category for alternate sign-ups
-            true, // isAlternate
+            'alternate',
             now,
             0
           ).catch((err) => logger.logPaymentProcessing('alternate-admin-notification-failed', 'Admin notification failed for new alternate registration (non-fatal)', { registrationId, userId, error: err instanceof Error ? err.message : String(err) }, 'warn')),

@@ -780,6 +780,8 @@ class EmailService {
     paidAmount: string
     invoiceUrl: string
     rosterUrl: string
+    /** Opening sentence of the body (Loops `summaryLine`), e.g. "A player has joined the waitlist." */
+    summaryLine: string
   }) {
     return this.sendEmailImmediately({
       userId: options.adminUserId,
@@ -798,6 +800,7 @@ class EmailService {
         paidAmount: options.paidAmount,
         invoiceUrl: options.invoiceUrl,
         rosterUrl: options.rosterUrl,
+        summaryLine: options.summaryLine,
         dashboardUrl: `${process.env.NEXT_PUBLIC_SITE_URL}/user`,
       }
     })

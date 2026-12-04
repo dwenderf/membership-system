@@ -10,6 +10,9 @@ import { SupabaseClient } from '@supabase/supabase-js'
 import { logger } from '@/lib/logging/logger'
 import { logPolicyAcceptance } from '@/lib/policy-acceptance'
 import { isUserPaymentPlanEligible } from '@/lib/payment-plan-utils'
+import { stageCaptainRosterChangeNotification } from '@/lib/email/captain-notifications'
+import { stageAdminNewRegistrationNotification } from '@/lib/email/admin-notifications'
+import { runAfterResponse } from '@/lib/run-after-response'
 
 
 // Force import server config
@@ -363,20 +366,20 @@ export async function POST(request: NextRequest) {
       .eq('id', user.id)
       .single()
 
-    if (!registrationError && !userError && registration && userData) {
-      // Get category display name
-      let categoryDisplayName = category.custom_name || 'Unknown Category'
-      if (category.category_id) {
-        const { data: masterCategory } = await supabase
-          .from('categories')
-          .select('name')
-          .eq('id', category.category_id)
-          .single()
-        if (masterCategory) {
-          categoryDisplayName = masterCategory.name
-        }
+    // Get category display name (used by the member email and the captain notification)
+    let categoryDisplayName = category.custom_name || 'Unknown Category'
+    if (category.category_id) {
+      const { data: masterCategory } = await supabase
+        .from('categories')
+        .select('name')
+        .eq('id', category.category_id)
+        .single()
+      if (masterCategory) {
+        categoryDisplayName = masterCategory.name
       }
+    }
 
+    if (!registrationError && !userError && registration && userData) {
       // Send waitlist notification email
       try {
         // The `seasons` relation is a single joined object at runtime; the untyped
@@ -409,6 +412,38 @@ export async function POST(request: NextRequest) {
         scheduleSentryFlush()
       }
     }
+
+    // Notify opted-in admins and captains of the new waitlist sign-up (#533),
+    // after the response: Vercel freezes the function once we return, so
+    // fire-and-forget promises would be dropped. Nothing is charged until the
+    // player is selected, so the amount is 0 and there is no invoice yet.
+    const joinedAt = waitlistEntry?.joined_at ?? new Date().toISOString()
+    const userId = user.id
+    runAfterResponse(
+      'waitlist-join-notifications',
+      async () => {
+        await Promise.all([
+          stageCaptainRosterChangeNotification(
+            registrationId,
+            userId,
+            'added to waitlist',
+            categoryDisplayName,
+            joinedAt,
+            0
+          ).catch((err) => logger.logPaymentProcessing('waitlist-captain-notification-failed', 'Captain notification failed for waitlist sign-up (non-fatal)', { registrationId, categoryId, userId, error: err instanceof Error ? err.message : String(err) }, 'warn')),
+          stageAdminNewRegistrationNotification(
+            registrationId,
+            userId,
+            null, // no payment until selected
+            categoryId,
+            'waitlist',
+            joinedAt,
+            0
+          ).catch((err) => logger.logPaymentProcessing('waitlist-admin-notification-failed', 'Admin notification failed for waitlist sign-up (non-fatal)', { registrationId, categoryId, userId, error: err instanceof Error ? err.message : String(err) }, 'warn')),
+        ])
+      },
+      { registrationId, categoryId, userId }
+    )
 
     // Log successful waitlist join
     Sentry.addBreadcrumb({

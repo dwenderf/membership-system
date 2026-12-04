@@ -14,11 +14,11 @@ interface PendingDiscountControlProps {
 
 /**
  * Shows the discount code that will be applied when an alternate or waitlist
- * entry is charged, with links to add, change or remove it.
+ * entry is charged, with a link to add one or remove the current one.
  */
 export default function PendingDiscountControl({ userId, type, entryId, currentCode }: PendingDiscountControlProps) {
   const [isEditing, setIsEditing] = useState(false)
-  const [code, setCode] = useState(currentCode ?? '')
+  const [code, setCode] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const { showSuccess, showError } = useToast()
@@ -80,7 +80,7 @@ export default function PendingDiscountControl({ userId, type, entryId, currentC
             disabled={isSaving}
             onClick={() => {
               setIsEditing(false)
-              setCode(currentCode ?? '')
+              setCode('')
               setError(null)
             }}
             className="text-xs text-gray-500 hover:text-gray-700"
@@ -102,26 +102,25 @@ export default function PendingDiscountControl({ userId, type, entryId, currentC
       ) : (
         <span className="text-xs text-gray-400">No discount</span>
       )}
-      <div className="flex items-center gap-2">
+      {/* To change a code, remove it and add the new one. */}
+      {currentCode ? (
+        <button
+          type="button"
+          onClick={() => save(null)}
+          disabled={isSaving}
+          className="text-xs text-red-600 hover:text-red-500 disabled:text-gray-400"
+        >
+          {isSaving ? 'Removing…' : 'Remove'}
+        </button>
+      ) : (
         <button
           type="button"
           onClick={() => setIsEditing(true)}
-          disabled={isSaving}
           className="text-xs text-blue-600 hover:text-blue-500"
         >
-          {currentCode ? 'Change discount' : 'Add discount'}
+          Add discount
         </button>
-        {currentCode && (
-          <button
-            type="button"
-            onClick={() => save(null)}
-            disabled={isSaving}
-            className="text-xs text-red-600 hover:text-red-500 disabled:text-gray-400"
-          >
-            {isSaving ? 'Removing…' : 'Remove'}
-          </button>
-        )}
-      </div>
+      )}
       {error && <div className="text-xs text-red-600">{error}</div>}
     </div>
   )

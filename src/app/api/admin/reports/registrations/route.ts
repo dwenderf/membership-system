@@ -104,6 +104,10 @@ export async function GET(request: NextRequest) {
           registration_id,
           discount_code_id,
           created_at,
+          discount_codes (
+            code,
+            percentage
+          ),
           users!inner (
             id,
             email,
@@ -212,6 +216,9 @@ export async function GET(request: NextRequest) {
         times_played: number
         total_paid: number
         registered_at: string
+        // Code stored on the alternate registration, applied the next time they're charged
+        discount_code: string | null
+        discount_percentage: number | null
         selections: Array<{
           game_description: string
           game_date: string
@@ -224,6 +231,8 @@ export async function GET(request: NextRequest) {
       userAlternateRegistrations?.forEach(altReg => {
         const user = Array.isArray(altReg.users) ? altReg.users[0] : altReg.users
         if (!user) return
+        // discount_code_id is a single FK to discount_codes: one object (or null)
+        const discountCode = Array.isArray(altReg.discount_codes) ? altReg.discount_codes[0] : altReg.discount_codes
 
         const userId = user.id
         if (!alternatesMap.has(userId)) {
@@ -237,6 +246,8 @@ export async function GET(request: NextRequest) {
             times_played: 0,
             total_paid: 0,
             registered_at: altReg.created_at || '',
+            discount_code: discountCode?.code ?? null,
+            discount_percentage: discountCode?.percentage != null ? Number(discountCode.percentage) : null,
             selections: []
           })
         }
@@ -262,6 +273,8 @@ export async function GET(request: NextRequest) {
             times_played: 0,
             total_paid: 0,
             registered_at: '',
+            discount_code: null,
+            discount_percentage: null,
             selections: []
           })
         }

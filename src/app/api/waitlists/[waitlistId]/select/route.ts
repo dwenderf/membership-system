@@ -280,7 +280,7 @@ export async function POST(
               selectedUserId,
               paymentId,
               categoryId,
-              false,
+              'registration',
               now,
               amountCharged
             ).catch((err) => logger.logSystem('waitlist-selection-admin-notify', 'Admin notification failed (non-fatal)', { error: err instanceof Error ? err.message : String(err) }, 'warn')),

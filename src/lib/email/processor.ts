@@ -480,7 +480,7 @@ export class EmailProcessor {
               userId,
               paymentId,
               categoryId,
-              false, // not an alternate
+              'registration',
               registeredAt,
               amountPaid
             ).catch((err) => logger.logPaymentProcessing('stage-registration-confirmation-email', '⚠️ Admin notification failed (non-fatal)', { error: err instanceof Error ? err.message : String(err) }, 'warn')),

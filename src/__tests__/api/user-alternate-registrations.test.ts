@@ -301,7 +301,7 @@ describe('/api/user-alternate-registrations', () => {
         'user-123',
         null,
         null,
-        true,
+        'alternate',
         expect.any(String),
         0
       )

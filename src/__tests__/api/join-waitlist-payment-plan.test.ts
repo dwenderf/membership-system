@@ -1,6 +1,6 @@
 /**
  * POST /api/join-waitlist stores the member's payment-plan choice (#442), and only accepts it
- * from a member who is payment-plan eligible.
+ * from a member who is payment-plan eligible. It also notifies admins and captains (#533).
  */
 
 import { NextRequest } from 'next/server'
@@ -31,6 +31,12 @@ jest.mock('@sentry/nextjs', () => ({
   addBreadcrumb: jest.fn()
 }))
 jest.mock('@/lib/sentry-flush', () => ({ scheduleSentryFlush: jest.fn() }))
+jest.mock('@/lib/email/captain-notifications', () => ({
+  stageCaptainRosterChangeNotification: jest.fn(() => Promise.resolve())
+}))
+jest.mock('@/lib/email/admin-notifications', () => ({
+  stageAdminNewRegistrationNotification: jest.fn(() => Promise.resolve())
+}))
 
 type Result = { data?: unknown; error?: unknown; count?: number | null }
 
@@ -134,5 +140,40 @@ describe('POST /api/join-waitlist - payment plan choice (#442)', () => {
 
     expect(status).toBe(200)
     expect(writtenWaitlistRow).toMatchObject({ use_payment_plan: false })
+  })
+})
+
+describe('POST /api/join-waitlist - admin and captain notifications (#533)', () => {
+  beforeEach(() => jest.clearAllMocks())
+
+  it('notifies captains and admins of the waitlist sign-up, with nothing charged', async () => {
+    setup({ payment_plan_enabled: false, stripe_payment_method_id: 'pm_1' })
+    const { stageCaptainRosterChangeNotification } = jest.requireMock('@/lib/email/captain-notifications')
+    const { stageAdminNewRegistrationNotification } = jest.requireMock('@/lib/email/admin-notifications')
+
+    const { status } = await join({})
+    // runAfterResponse runs inline outside a request scope; let it settle
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(status).toBe(200)
+    expect(stageCaptainRosterChangeNotification).toHaveBeenCalledWith(
+      'reg-1', 'user-1', 'added to waitlist', 'Skater', expect.any(String), 0
+    )
+    expect(stageAdminNewRegistrationNotification).toHaveBeenCalledWith(
+      'reg-1', 'user-1', null, 'cat-1', 'waitlist', expect.any(String), 0
+    )
+  })
+
+  it('sends no notifications when the join is rejected', async () => {
+    setup({ payment_plan_enabled: false, stripe_payment_method_id: 'pm_1' })
+    const { stageCaptainRosterChangeNotification } = jest.requireMock('@/lib/email/captain-notifications')
+    const { stageAdminNewRegistrationNotification } = jest.requireMock('@/lib/email/admin-notifications')
+
+    const { status } = await join({ usePaymentPlan: true })
+    await new Promise((resolve) => setImmediate(resolve))
+
+    expect(status).toBe(400)
+    expect(stageCaptainRosterChangeNotification).not.toHaveBeenCalled()
+    expect(stageAdminNewRegistrationNotification).not.toHaveBeenCalled()
   })
 })

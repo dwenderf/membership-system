@@ -2,7 +2,7 @@
  * Admin notification helpers
  *
  * Notifies opted-in admins of:
- * - New registrations (regular + alternate sign-ups)
+ * - New registrations (regular + alternate sign-ups + waitlist sign-ups)
  * - Refunds processed
  * - Payment plan installments that fail to charge
  *
@@ -68,22 +68,40 @@ async function getOptedInAdmins(
 // ─── New registration notification ────────────────────────────────────────────
 
 /**
- * Notify opted-in admins when a new registration (regular or alternate) is created.
+ * What kind of sign-up an admin new-registration email describes.
+ * - `registration`: a paid (or free) registration in a category
+ * - `alternate`: an alternate sign-up (no category, no payment)
+ * - `waitlist`: joined a category's waitlist (no payment yet). The same
+ *   player gets a `registration` email later if selected, so the waitlist
+ *   email is labelled " (Waitlist)" to tell the two apart (#533).
+ */
+export type AdminNewRegistrationKind = 'registration' | 'alternate' | 'waitlist'
+
+/** Sent as the Loops `summaryLine` variable — the body's opening sentence. */
+const ADMIN_NEW_REGISTRATION_SUMMARY: Record<AdminNewRegistrationKind, string> = {
+  registration: 'A new registration has been completed.',
+  alternate: 'A new alternate has signed up.',
+  waitlist: 'A player has joined the waitlist.',
+}
+
+/**
+ * Notify opted-in admins when a new registration, alternate sign-up or
+ * waitlist sign-up is created.
  *
  * @param registrationId         - The registration the user joined
  * @param playerUserId           - The newly registered user
- * @param paymentId              - Payment ID (null for free alternates — no invoice yet)
+ * @param paymentId              - Payment ID (null when nothing was charged — alternates, waitlist)
  * @param registrationCategoryId - Category ID (null for alternate sign-ups)
- * @param isAlternate            - Whether this is an alternate sign-up (no category/no payment)
+ * @param kind                   - Regular registration, alternate or waitlist sign-up
  * @param registeredAt           - ISO timestamp of the registration
- * @param amountPaid             - Amount paid in cents (0 for alternates)
+ * @param amountPaid             - Amount paid in cents (0 for alternates and waitlist)
  */
 export async function stageAdminNewRegistrationNotification(
   registrationId: string,
   playerUserId: string,
   paymentId: string | null,
   registrationCategoryId: string | null,
-  isAlternate: boolean,
+  kind: AdminNewRegistrationKind,
   registeredAt: string,
   amountPaid: number
 ): Promise<void> {
@@ -121,12 +139,14 @@ export async function stageAdminNewRegistrationNotification(
     }
 
     const season = Array.isArray(registration.season) ? registration.season[0] : registration.season
-    const registrationName = registration.name
+    // Waitlist sign-ups are labelled in the registration name, which the
+    // template shows in both the subject and the body.
+    const registrationName = kind === 'waitlist' ? `${registration.name} (Waitlist)` : registration.name
     const seasonName = season?.name ?? ''
 
     // Resolve category name
     let categoryName = 'Alternate'
-    if (!isAlternate && registrationCategoryId) {
+    if (kind !== 'alternate' && registrationCategoryId) {
       const { data: regCategory } = await supabase
         .from('registration_categories')
         .select('custom_name, category:categories(name)')
@@ -163,8 +183,8 @@ export async function stageAdminNewRegistrationNotification(
     const rosterUrl = `${siteUrl}/admin/reports/registrations/${registrationId}`
 
     // For paid registrations, link directly to the invoice.
-    // For alternates (no upfront payment), fall back to the user's admin
-    // profile page — the admin can navigate to invoices from there.
+    // For alternates and waitlist sign-ups (no upfront payment), fall back to
+    // the user's admin profile page — the admin can navigate to invoices from there.
     const invoiceUrl = paymentId
       ? `${siteUrl}/admin/reports/users/${playerUserId}/invoices/${paymentId}`
       : `${siteUrl}/admin/reports/users/${playerUserId}`
@@ -186,6 +206,7 @@ export async function stageAdminNewRegistrationNotification(
         paidAmount,
         invoiceUrl,
         rosterUrl,
+        summaryLine: ADMIN_NEW_REGISTRATION_SUMMARY[kind],
       })
       if (i < admins.length - 1) await delay(delayMs)
     }

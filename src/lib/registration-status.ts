@@ -143,3 +143,35 @@ export function getStatusBadgeStyle(status: RegistrationStatus): string {
       return 'bg-gray-100 text-gray-800'
   }
 }
+
+/** Registration types that take place on a specific date (as opposed to a season-long team). */
+export type EventLikeRegistrationType = 'event' | 'scrimmage' | 'tournament'
+
+export function isEventLikeRegistrationType(type: string | null | undefined): type is EventLikeRegistrationType {
+  return type === 'event' || type === 'scrimmage' || type === 'tournament'
+}
+
+/** The fields {@link isRegistrationCurrent} reads. */
+export interface RegistrationForCurrency {
+  type: string | null
+  end_date: string | null
+  season: { end_date: string } | null
+}
+
+/**
+ * Whether a registration is still "current" for a member: an event, scrimmage or
+ * tournament with an end date is current until that date passes; anything else
+ * (teams, or an event without dates) is current until its season ends. Without a
+ * season it is not current.
+ *
+ * This is the rule the member dashboard uses to decide which registrations,
+ * alternate registrations and waitlist entries to show, and the admin user report
+ * uses it so its "Active" sections match what the member sees.
+ */
+export function isRegistrationCurrent(registration: RegistrationForCurrency, now: Date = new Date()): boolean {
+  if (isEventLikeRegistrationType(registration.type) && registration.end_date) {
+    return new Date(registration.end_date) >= now
+  }
+  if (!registration.season) return false
+  return new Date(registration.season.end_date) >= now
+}

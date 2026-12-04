@@ -13,6 +13,8 @@ import BreadcrumbNav from '@/components/BreadcrumbNav'
 import { parseBreadcrumbs, buildBreadcrumbUrl } from '@/lib/breadcrumb-utils'
 import { userHasValidPaymentMethod } from '@/lib/payment-method-utils'
 import { getCategoryDisplayName } from '@/lib/registration-utils'
+import { isRegistrationCurrent } from '@/lib/registration-status'
+import PendingDiscountControl from './PendingDiscountControl'
 
 /** Narrow "as selected" projection of `xero_invoice_line_items` from the `payments.xero_invoices` join below. */
 interface PaymentLineItem {
@@ -74,6 +76,88 @@ interface DisplayInvoice {
   isPaymentPlan?: boolean
   isPaymentPlanFullyPaid?: boolean
   paymentPlanAmountPaid?: number
+}
+
+/** Columns selected from `registrations` (+ its season) for the registration lists below. */
+const REGISTRATION_SUMMARY_SELECT = 'id, name, type, end_date, seasons (end_date)'
+
+interface RegistrationSummary {
+  id: string
+  name: string
+  type: string | null
+  end_date: string | null
+  seasons: { end_date: string } | null
+}
+
+interface CategoryJoin {
+  custom_name: string | null
+  categories: { name: string } | null
+}
+
+interface PaidRegistrationRow {
+  id: string
+  payment_id: string | null
+  amount_paid: number | null
+  registered_at: string | null
+  created_at: string | null
+  registrations: RegistrationSummary | null
+  registration_categories: CategoryJoin | null
+}
+
+interface AlternateRegistrationRow {
+  id: string
+  registration_id: string
+  created_at: string | null
+  registrations: RegistrationSummary | null
+  discount_codes: { code: string } | null
+}
+
+interface AlternateSelectionRow {
+  amount_charged: number | null
+  payment_id: string | null
+  alternate_registrations: { registration_id: string } | null
+  // alternate_selections.payment_id → payments is many-to-one (one object);
+  // refunds.payment_id → payments is one-to-many (an array).
+  payments: { refunds: Array<{ amount: number; status: string }> } | null
+}
+
+interface WaitlistRow {
+  id: string
+  position: number
+  joined_at: string
+  registrations: RegistrationSummary | null
+  registration_categories: CategoryJoin | null
+  discount_codes: { code: string } | null
+}
+
+/** One tile in "Active Registrations": a paid roster spot, or an alternate registration. */
+type ActiveRegistrationItem =
+  | {
+      kind: 'paid'
+      id: string
+      name: string
+      subtitle: string
+      registeredAt: string | null
+      amountPaid: number | null
+      /** Codes applied on the invoice that paid for this registration. */
+      discountCodes: string[]
+    }
+  | {
+      kind: 'alternate'
+      id: string
+      name: string
+      subtitle: string
+      registeredAt: string | null
+      /** Total charged so far across the games this alternate was selected for, net of completed refunds. */
+      amountPaid: number
+      amountRefunded: number
+      gamesPlayed: number
+      /** Code that will be applied the next time this alternate is charged. */
+      pendingDiscountCode: string | null
+    }
+
+function toCurrencyShape(registration: RegistrationSummary) {
+  return { type: registration.type, end_date: registration.end_date, season: registration.seasons }
 }
 
 interface PageProps {
@@ -140,22 +224,147 @@ export default async function UserDetailPage({ params, searchParams: searchParam
     .eq('user_id', id)
     .order('latest_expiration', { ascending: false })
 
-  // Fetch user's active registrations
-  const { data: userRegistrations } = await supabase
-    .from('user_registrations')
-    .select(`
-      *,
-      registrations (
-        name
-      ),
-      registration_categories (
-        custom_name,
-        categories:category_id(name)
-      )
-    `)
-    .eq('user_id', id)
-    .eq('payment_status', 'paid')
-    .order('created_at', { ascending: false })
+  // Fetch the user's paid registrations, alternate registrations and active
+  // waitlist entries. Each embedded `registrations` is a many-to-one join
+  // (registration_id FK), so a single object, and `seasons` likewise (season_id).
+  const [
+    { data: paidRegistrationRows },
+    { data: alternateRegistrationRows },
+    { data: alternateSelectionRows },
+    { data: waitlistRows },
+    { data: discountUsageRows },
+  ] = await Promise.all([
+    adminSupabase
+      .from('user_registrations')
+      .select(`
+        id,
+        payment_id,
+        amount_paid,
+        registered_at,
+        created_at,
+        registrations (${REGISTRATION_SUMMARY_SELECT}),
+        registration_categories (
+          custom_name,
+          categories:category_id(name)
+        )
+      `)
+      .eq('user_id', id)
+      .eq('payment_status', 'paid')
+      .order('created_at', { ascending: false })
+      .overrideTypes<PaidRegistrationRow[], { merge: false }>(),
+    adminSupabase
+      .from('user_alternate_registrations')
+      .select(`
+        id,
+        registration_id,
+        created_at,
+        registrations (${REGISTRATION_SUMMARY_SELECT}),
+        discount_codes (code)
+      `)
+      .eq('user_id', id)
+      .order('created_at', { ascending: false })
+      .overrideTypes<AlternateRegistrationRow[], { merge: false }>(),
+    // Games this user has been selected (and charged) for as an alternate —
+    // the same "Total Paid" the registrations report shows in its Alternates table.
+    adminSupabase
+      .from('alternate_selections')
+      .select('amount_charged, payment_id, alternate_registrations!inner (registration_id), payments (refunds (amount, status))')
+      .eq('user_id', id)
+      .overrideTypes<AlternateSelectionRow[], { merge: false }>(),
+    adminSupabase
+      .from('waitlists')
+      .select(`
+        id,
+        position,
+        joined_at,
+        registrations (${REGISTRATION_SUMMARY_SELECT}),
+        registration_categories (
+          custom_name,
+          categories:category_id(name)
+        ),
+        discount_codes (code)
+      `)
+      .eq('user_id', id)
+      .is('removed_at', null)
+      .order('joined_at', { ascending: false })
+      .overrideTypes<WaitlistRow[], { merge: false }>(),
+    // Discount codes applied on this user's original (non-credit-note) invoices,
+    // keyed by payment so they can be matched to the registration they paid for.
+    adminSupabase
+      .from('discount_usage_computed')
+      .select('payment_id, discount_code')
+      .eq('user_id', id)
+      .eq('invoice_type', 'ACCREC')
+      .overrideTypes<Array<{ payment_id: string | null; discount_code: string | null }>, { merge: false }>(),
+  ])
+
+  const now = new Date()
+
+  const discountCodesByPayment = new Map<string, Set<string>>()
+  for (const usage of discountUsageRows ?? []) {
+    if (!usage.payment_id || !usage.discount_code) continue
+    const codes = discountCodesByPayment.get(usage.payment_id) ?? new Set<string>()
+    codes.add(usage.discount_code)
+    discountCodesByPayment.set(usage.payment_id, codes)
+  }
+
+  // Net of completed refunds. Each game is charged on its own payment today,
+  // but a payment's refunds are subtracted only once in case one ever covers
+  // several games.
+  const alternatePaidByRegistration = new Map<string, { total: number; refunded: number; games: number }>()
+  const refundedPaymentIds = new Set<string>()
+  for (const selection of alternateSelectionRows ?? []) {
+    const registrationId = selection.alternate_registrations?.registration_id
+    if (!registrationId) continue
+    const totals = alternatePaidByRegistration.get(registrationId) ?? { total: 0, refunded: 0, games: 0 }
+    totals.total += selection.amount_charged || 0
+    totals.games += 1
+    if (selection.payment_id && !refundedPaymentIds.has(selection.payment_id)) {
+      refundedPaymentIds.add(selection.payment_id)
+      const refunded = (selection.payments?.refunds ?? [])
+        .filter((refund) => refund.status === 'completed')
+        .reduce((sum, refund) => sum + refund.amount, 0)
+      totals.total -= refunded
+      totals.refunded += refunded
+    }
+    alternatePaidByRegistration.set(registrationId, totals)
+  }
+
+  // Only registrations that are still current — the same rule the member's own
+  // dashboard uses, so past events and ended seasons drop off here too.
+  const activeRegistrations: ActiveRegistrationItem[] = [
+    ...(paidRegistrationRows ?? [])
+      .filter((row) => row.registrations && isRegistrationCurrent(toCurrencyShape(row.registrations), now))
+      .map((row): ActiveRegistrationItem => ({
+        kind: 'paid',
+        id: row.id,
+        name: row.registrations?.name || 'Unknown Registration',
+        subtitle: row.registration_categories ? getCategoryDisplayName(row.registration_categories) : 'No category',
+        registeredAt: row.registered_at || row.created_at,
+        amountPaid: row.amount_paid,
+        discountCodes: row.payment_id ? Array.from(discountCodesByPayment.get(row.payment_id) ?? []) : [],
+      })),
+    ...(alternateRegistrationRows ?? [])
+      .filter((row) => row.registrations && isRegistrationCurrent(toCurrencyShape(row.registrations), now))
+      .map((row): ActiveRegistrationItem => {
+        const paid = alternatePaidByRegistration.get(row.registration_id)
+        return {
+          kind: 'alternate',
+          id: row.id,
+          name: row.registrations?.name || 'Unknown Registration',
+          subtitle: 'Alternate',
+          registeredAt: row.created_at,
+          amountPaid: Math.max(paid?.total ?? 0, 0),
+          amountRefunded: paid?.refunded ?? 0,
+          gamesPlayed: paid?.games ?? 0,
+          pendingDiscountCode: row.discount_codes?.code ?? null,
+        }
+      }),
+  ].sort((a, b) => new Date(b.registeredAt ?? 0).getTime() - new Date(a.registeredAt ?? 0).getTime())
+
+  const activeWaitlists = (waitlistRows ?? []).filter(
+    (row) => row.registrations && isRegistrationCurrent(toCurrencyShape(row.registrations), now)
+  )
 
   // Fetch user's payments and invoices
   let invoices: DisplayInvoice[] = []
@@ -547,39 +756,107 @@ export default async function UserDetailPage({ params, searchParams: searchParam
               </div>
 
               {/* Active Registrations */}
-              {userRegistrations && userRegistrations.length > 0 && (
+              {activeRegistrations.length > 0 && (
                 <div className="bg-white shadow rounded-lg mb-6">
                   <div className="px-6 py-4 border-b border-gray-200">
                     <h2 className="text-lg font-medium text-gray-900">Active Registrations</h2>
                     <p className="mt-1 text-sm text-gray-600">
-                      Current event and team registrations
+                      Current event and team registrations, including alternates
                     </p>
                   </div>
                   <div className="px-6 py-4">
                     <div className="space-y-4">
-                      {userRegistrations.map((registration) => (
-                        <div key={registration.id} className="flex justify-between items-center py-3 border-b border-gray-100 last:border-b-0">
+                      {activeRegistrations.map((registration) => (
+                        <div key={`${registration.kind}-${registration.id}`} className="flex justify-between items-center gap-4 py-3 border-b border-gray-100 last:border-b-0">
                           <div>
                             <div className="font-medium text-gray-900">
-                              {registration.registrations?.name || 'Unknown Registration'}
+                              {registration.name}
                             </div>
                             <div className="text-sm text-gray-500">
-                              {registration.registration_categories
-                                ? getCategoryDisplayName(registration.registration_categories)
-                                : 'No category'}
+                              {registration.subtitle}
                             </div>
                             <div className="text-xs text-gray-400 mt-1">
-                              Registered {registration.registered_at ? formatDate(registration.registered_at) : 'Unknown date'}
+                              Registered {registration.registeredAt ? formatDate(registration.registeredAt) : 'Unknown date'}
                             </div>
                           </div>
-                          <div className="text-right">
-                            <div className="text-sm font-medium text-green-600">
-                              {registration.amount_paid ? formatAmount(registration.amount_paid) : 'Free'}
+                          {registration.kind === 'paid' ? (
+                            <div className="text-right">
+                              <div className="text-sm font-medium text-green-600">
+                                {registration.amountPaid ? formatAmount(registration.amountPaid) : 'Free'}
+                              </div>
+                              {registration.discountCodes.length > 0 && (
+                                <div className="flex flex-wrap justify-end gap-1 mt-1">
+                                  {registration.discountCodes.map((code) => (
+                                    <span key={code} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800">
+                                      {code}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                             </div>
-                            <div className="text-xs text-gray-500">
-                              {registration.payment_status}
+                          ) : (
+                            <div className="text-right space-y-1">
+                              <div>
+                                <div className="text-sm font-medium text-green-600">
+                                  {formatAmount(registration.amountPaid)}
+                                </div>
+                                <div className="text-xs text-gray-500">
+                                  paid to date ({registration.gamesPlayed} {registration.gamesPlayed === 1 ? 'game' : 'games'})
+                                </div>
+                                {registration.amountRefunded > 0 && (
+                                  <div className="text-xs text-gray-400">
+                                    net of {formatAmount(registration.amountRefunded)} refunded
+                                  </div>
+                                )}
+                              </div>
+                              <PendingDiscountControl
+                                userId={id}
+                                type="alternate"
+                                entryId={registration.id}
+                                currentCode={registration.pendingDiscountCode}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Active Waitlists */}
+              {activeWaitlists.length > 0 && (
+                <div className="bg-white shadow rounded-lg mb-6">
+                  <div className="px-6 py-4 border-b border-gray-200">
+                    <h2 className="text-lg font-medium text-gray-900">Active Waitlists</h2>
+                    <p className="mt-1 text-sm text-gray-600">
+                      Waitlist entries that will be charged if this user is moved onto the roster
+                    </p>
+                  </div>
+                  <div className="px-6 py-4">
+                    <div className="space-y-4">
+                      {activeWaitlists.map((entry) => (
+                        <div key={entry.id} className="flex justify-between items-center gap-4 py-3 border-b border-gray-100 last:border-b-0">
+                          <div>
+                            <div className="font-medium text-gray-900">
+                              {entry.registrations?.name || 'Unknown Registration'}
+                            </div>
+                            <div className="text-sm text-gray-500">
+                              {entry.registration_categories
+                                ? getCategoryDisplayName(entry.registration_categories)
+                                : 'No category'}
+                              {' · '}Position #{entry.position}
+                            </div>
+                            <div className="text-xs text-gray-400 mt-1">
+                              Joined {formatDate(entry.joined_at)}
                             </div>
                           </div>
+                          <PendingDiscountControl
+                            userId={id}
+                            type="waitlist"
+                            entryId={entry.id}
+                            currentCode={entry.discount_codes?.code ?? null}
+                          />
                         </div>
                       ))}
                     </div>
@@ -774,7 +1051,13 @@ export default async function UserDetailPage({ params, searchParams: searchParam
                     <div>
                       <dt className="text-sm font-medium text-gray-500">Active Registrations</dt>
                       <dd className="mt-1 text-2xl font-semibold text-purple-600">
-                        {userRegistrations?.length || 0}
+                        {activeRegistrations.length}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-sm font-medium text-gray-500">Active Waitlists</dt>
+                      <dd className="mt-1 text-2xl font-semibold text-amber-600">
+                        {activeWaitlists.length}
                       </dd>
                     </div>
                     <div>

@@ -15,10 +15,8 @@ import { PAYMENT_PLAN_INSTALLMENTS, INSTALLMENT_INTERVAL_DAYS } from '@/lib/serv
 import { formatEventDateTime } from '@/lib/date-utils'
 import { Database } from '@/types/database'
 import { logger } from '@/lib/logging/logger'
+import { isEventLikeRegistrationType as isEventRegistrationType, isRegistrationCurrent, type EventLikeRegistrationType as EventRegistrationType } from '@/lib/registration-status'
 
-type EventRegistrationType = 'event' | 'scrimmage' | 'tournament'
-const isEventRegistrationType = (type: string | undefined | null): type is EventRegistrationType =>
-  type === 'event' || type === 'scrimmage' || type === 'tournament'
 
 type MembershipRow = Database['public']['Tables']['memberships']['Row']
 type UserMembershipRow = Database['public']['Tables']['user_memberships']['Row']
@@ -94,22 +92,11 @@ export default async function UserDashboardPage() {
     if (registrationsResponse.ok) {
       const allRegistrations = (await registrationsResponse.json()) as UserRegistrationListItem[]
       // Filter to only active registrations
-      const activeRegistrations = allRegistrations.filter((reg) => {
-        const registration = reg.registration
-        if (!registration) return false
-
-        // For events, scrimmages, and tournaments with dates set, use the event end_date
-        if (isEventRegistrationType(registration.type) && registration.end_date) {
-          const eventEndDate = new Date(registration.end_date)
-          return eventEndDate >= new Date()
-        }
-
-        // For teams or events/scrimmages without dates, use season end_date
-        const season = registration.season
-        if (!season) return false
-        const seasonEndDate = new Date(season.end_date)
-        return seasonEndDate >= new Date()
-      })
+      // Events/scrimmages/tournaments end on their own end_date; teams (and
+      // undated events) end with their season.
+      const activeRegistrations = allRegistrations.filter(
+        (reg) => !!reg.registration && isRegistrationCurrent(reg.registration)
+      )
       userRegistrations = activeRegistrations.slice(0, 5) // Limit to 5 for dashboard
     }
   } catch (error) {
@@ -276,14 +263,9 @@ export default async function UserDashboardPage() {
   // Exclude waitlist entries for past events/scrimmages/tournaments or seasons
   // that have already ended — being waitlisted for something over doesn't need
   // the member's attention anymore.
-  const activeWaitlistEntries = (userWaitlistEntries ?? []).filter((entry) => {
-    const registration = entry.registration
-    if (!registration) return false
-    if (isEventRegistrationType(registration.type)) {
-      return !!registration.end_date && new Date(registration.end_date) >= now
-    }
-    return !!registration.season && new Date(registration.season.end_date) >= now
-  })
+  const activeWaitlistEntries = (userWaitlistEntries ?? []).filter(
+    (entry) => !!entry.registration && isRegistrationCurrent(entry.registration, now)
+  )
 
   return (
     <div className="px-4 py-3 sm:px-0 max-w-3xl mx-auto">

@@ -84,6 +84,8 @@ interface AlternateData {
   times_played: number
   total_paid: number
   registered_at: string
+  discount_code: string | null
+  discount_percentage: number | null
   selections: Array<{
     game_description: string
     game_date: string
@@ -944,6 +946,9 @@ export default function RegistrationDetailPage() {
               } else if (alternatesSortField === 'is_goalie') {
                 aValue = getGoalieStatusLabel(a.is_goalie)
                 bValue = getGoalieStatusLabel(b.is_goalie)
+              } else if (alternatesSortField === 'discount_code') {
+                aValue = a.discount_code ?? ''
+                bValue = b.discount_code ?? ''
               }
 
               if (alternatesSortField === 'times_played' || alternatesSortField === 'total_paid') {
@@ -987,6 +992,7 @@ export default function RegistrationDetailPage() {
                           { key: 'is_goalie', label: 'Goalie' },
                           { key: 'times_played', label: 'Times Played' },
                           { key: 'total_paid', label: 'Total Paid' },
+                          { key: 'discount_code', label: 'Discount' },
                           { key: 'registered_at', label: 'Registered' },
                         ].map(({ key, label }) => (
                           <th
@@ -1029,6 +1035,16 @@ export default function RegistrationDetailPage() {
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">
                             {formatCurrency(alternate.total_paid)}
+                          </td>
+                          <td className="px-6 py-4 whitespace-nowrap text-sm">
+                            {alternate.discount_code ? (
+                              <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-purple-100 text-purple-800">
+                                {alternate.discount_code}
+                                {alternate.discount_percentage != null && ` (-${alternate.discount_percentage}%)`}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">—</span>
+                            )}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                             {alternate.registered_at ? (

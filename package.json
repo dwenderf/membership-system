@@ -71,7 +71,10 @@
   "overrides": {
     "js-yaml": "^5.4.2",
     "@sentry/bundler-plugin-core": {
-      "glob": ">=14.0.2"
+      "glob": "^14.0.6"
+    },
+    "@tailwindcss/oxide": {
+      "tar": "^8.0.2"
     }
   },
   "//overrides": "Temporary overrides to force patched versions of transitive deps with security vulnerabilities. Remove each entry once the upstream package has updated. See dependency-overrides.md for details.",

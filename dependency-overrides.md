@@ -46,11 +46,11 @@ npm view @eslint/eslintrc@latest dependencies.js-yaml
 **Override added:**
 ```json
 "@sentry/bundler-plugin-core": {
-  "glob": ">=14.0.2"
+  "glob": "^14.0.6"
 }
 ```
 
-`glob@>=14.0.2` pulls `minimatch@^11`, which is above the patched floor (`11.0.1`). Resolved after `npm install`: `glob@14.0.4`, `minimatch@11.0.5` under that glob.
+`glob@^14.0.6` pulls `minimatch@^11`, which is above the patched floor (`11.0.1`). Resolved after `npm install`: `glob@14.0.7`, `minimatch@11.0.5` under that glob.
 
 **Compatibility note:**
 - Node engines for `glob@14` / `minimatch@11` are `18 || 20 || >=22`; this app requires `node@24.x`.
@@ -69,7 +69,7 @@ npm ls glob minimatch
 ```
 
 #### Acceptance criteria
-- [ ] `@sentry/bundler-plugin-core` depends on `glob@>=14.0.2`, **or** `@sentry/nextjs` no longer pulls `@sentry/bundler-plugin-core` and its replacement depends on patched `glob`
+- [ ] `@sentry/bundler-plugin-core` depends on `glob@^14.0.6`, **or** `@sentry/nextjs` no longer pulls `@sentry/bundler-plugin-core` and its replacement depends on patched `glob`
 - [ ] Remove the `@sentry/bundler-plugin-core` entry from `overrides` in package.json
 - [ ] Run `npm install` and verify `npm audit --omit=dev` still shows 0 findings for `glob` / `minimatch`
 
@@ -104,3 +104,30 @@ npm ls glob minimatch
 **Original fix:** commit e0b6553
 
 **Follow-up (same package, new CVE):** a second tar advisory (GHSA-r292-9mhp-454m, uncontrolled recursion in `mapHas`/`filesFilter`, moderate, affects <=7.5.20) surfaced later via `@tailwindcss/oxide@4.1.12 → tar@7.5.19`. Resolved the same way — no override needed, `npm audit fix` picked up the already-compatible `tar@7.5.22`.
+
+---
+
+### `tar` — Dependabot alerts #194–#196, #200–#213 (14 alerts)
+
+**Vulnerabilities:** a batch of node-tar advisories, all high severity except one medium (e.g. a small archive exhausting memory/CPU through path-reservation bookkeeping). The patched version differs per advisory (7.5.24, 8.0.0, 8.0.2); `8.0.2` closes every one, and the 8.x line is the only way to get there.
+**Introduced via:** `@tailwindcss/oxide@4.1.12` (dev, `tar@^7.4.3`). Only its install script (`scripts/install.js`, `require('tar').extract`) uses it, so nothing in the app's runtime depends on it.
+
+**Why an override (not a parent bump):** `@tailwindcss/oxide` still requires `tar@^7`, so no update within that range reaches 8.0.2.
+
+**Override added:**
+```json
+"@tailwindcss/oxide": {
+  "tar": "^8.0.2"
+}
+```
+
+**Compatibility note:** `tar@8` requires Node `>=22` (the app pins 24). The named `extract` export that oxide's install script uses is unchanged.
+
+#### Acceptance criteria
+- [ ] `@tailwindcss/oxide` depends on `tar@^8.0.2`
+- [ ] Remove the `@tailwindcss/oxide` entry from `overrides` in package.json
+- [ ] Run `npm install` and verify `npm audit` still shows 0 vulnerabilities
+
+### Also cleared by `npm update` (no override)
+
+`terser` (#199, now 5.51.4) and `cross-spawn` (#198, now 7.1.2) were fixed by a plain lockfile update within their existing semver ranges.

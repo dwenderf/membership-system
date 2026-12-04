@@ -114,7 +114,11 @@ interface AlternateRegistrationRow {
 
 interface AlternateSelectionRow {
   amount_charged: number | null
+  payment_id: string | null
   alternate_registrations: { registration_id: string } | null
+  // alternate_selections.payment_id → payments is many-to-one (one object);
+  // refunds.payment_id → payments is one-to-many (an array).
+  payments: { refunds: Array<{ amount: number; status: string }> } | null
 }
 
 interface WaitlistRow {
@@ -144,8 +148,9 @@ type ActiveRegistrationItem =
       name: string
       subtitle: string
       registeredAt: string | null
-      /** Total charged so far across the games this alternate was selected for. */
+      /** Total charged so far across the games this alternate was selected for, net of completed refunds. */
       amountPaid: number
+      amountRefunded: number
       gamesPlayed: number
       /** Code that will be applied the next time this alternate is charged. */
       pendingDiscountCode: string | null
@@ -263,7 +268,7 @@ export default async function UserDetailPage({ params, searchParams: searchParam
     // the same "Total Paid" the registrations report shows in its Alternates table.
     adminSupabase
       .from('alternate_selections')
-      .select('amount_charged, alternate_registrations!inner (registration_id)')
+      .select('amount_charged, payment_id, alternate_registrations!inner (registration_id), payments (refunds (amount, status))')
       .eq('user_id', id)
       .overrideTypes<AlternateSelectionRow[], { merge: false }>(),
     adminSupabase
@@ -303,13 +308,25 @@ export default async function UserDetailPage({ params, searchParams: searchParam
     discountCodesByPayment.set(usage.payment_id, codes)
   }
 
-  const alternatePaidByRegistration = new Map<string, { total: number; games: number }>()
+  // Net of completed refunds. Each game is charged on its own payment today,
+  // but a payment's refunds are subtracted only once in case one ever covers
+  // several games.
+  const alternatePaidByRegistration = new Map<string, { total: number; refunded: number; games: number }>()
+  const refundedPaymentIds = new Set<string>()
   for (const selection of alternateSelectionRows ?? []) {
     const registrationId = selection.alternate_registrations?.registration_id
     if (!registrationId) continue
-    const totals = alternatePaidByRegistration.get(registrationId) ?? { total: 0, games: 0 }
+    const totals = alternatePaidByRegistration.get(registrationId) ?? { total: 0, refunded: 0, games: 0 }
     totals.total += selection.amount_charged || 0
     totals.games += 1
+    if (selection.payment_id && !refundedPaymentIds.has(selection.payment_id)) {
+      refundedPaymentIds.add(selection.payment_id)
+      const refunded = (selection.payments?.refunds ?? [])
+        .filter((refund) => refund.status === 'completed')
+        .reduce((sum, refund) => sum + refund.amount, 0)
+      totals.total -= refunded
+      totals.refunded += refunded
+    }
     alternatePaidByRegistration.set(registrationId, totals)
   }
 
@@ -337,7 +354,8 @@ export default async function UserDetailPage({ params, searchParams: searchParam
           name: row.registrations?.name || 'Unknown Registration',
           subtitle: 'Alternate',
           registeredAt: row.created_at,
-          amountPaid: paid?.total ?? 0,
+          amountPaid: Math.max(paid?.total ?? 0, 0),
+          amountRefunded: paid?.refunded ?? 0,
           gamesPlayed: paid?.games ?? 0,
           pendingDiscountCode: row.discount_codes?.code ?? null,
         }
@@ -785,6 +803,11 @@ export default async function UserDetailPage({ params, searchParams: searchParam
                                 <div className="text-xs text-gray-500">
                                   paid to date ({registration.gamesPlayed} {registration.gamesPlayed === 1 ? 'game' : 'games'})
                                 </div>
+                                {registration.amountRefunded > 0 && (
+                                  <div className="text-xs text-gray-400">
+                                    net of {formatAmount(registration.amountRefunded)} refunded
+                                  </div>
+                                )}
                               </div>
                               <PendingDiscountControl
                                 userId={id}
